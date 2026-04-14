@@ -1,0 +1,45 @@
+[
+  { "name": "CREATE_USER", "description": "Tạo người dùng mới" },
+  { "name": "VIEW_USER", "description": "Xem danh sách và chi tiết người dùng" },
+  { "name": "UPDATE_USER", "description": "Cập nhật thông tin người dùng" },
+  { "name": "DELETE_USER", "description": "Xóa người dùng" },
+  { "name": "BLOCK_USER", "description": "Khóa hoặc mở khóa người dùng" },
+  { "name": "ASSIGN_ROLE", "description": "Gán vai trò cho người dùng" },
+  { "name": "UPLOAD_AVATAR", "description": "Tải ảnh đại diện cho người dùng" },
+
+  { "name": "CREATE_ROLE", "description": "Tạo vai trò mới" },
+  { "name": "VIEW_ROLE", "description": "Xem danh sách và chi tiết vai trò" },
+  { "name": "UPDATE_ROLE", "description": "Cập nhật vai trò" },
+  { "name": "DELETE_ROLE", "description": "Xóa vai trò" },
+
+  { "name": "VIEW_PERMISSION", "description": "Xem danh sách quyền hệ thống" },
+
+  { "name": "CREATE_UNIT", "description": "Tạo đơn vị mới" },
+  { "name": "VIEW_UNIT", "description": "Xem danh sách và chi tiết đơn vị" },
+  { "name": "UPDATE_UNIT", "description": "Cập nhật thông tin đơn vị" },
+  { "name": "DELETE_UNIT", "description": "Xóa đơn vị" },
+
+  { "name": "CREATE_RANK", "description": "Thêm cấp bậc mới" },
+  { "name": "VIEW_RANK", "description": "Xem danh sách cấp bậc" },
+  { "name": "UPDATE_RANK", "description": "Cập nhật cấp bậc" },
+  { "name": "DELETE_RANK", "description": "Xóa cấp bậc" },
+
+  { "name": "CREATE_UNIT_TYPE", "description": "Thêm loại đơn vị mới" },
+  { "name": "VIEW_UNIT_TYPE", "description": "Xem danh sách loại đơn vị" },
+  { "name": "UPDATE_UNIT_TYPE", "description": "Cập nhật loại đơn vị" },
+  { "name": "DELETE_UNIT_TYPE", "description": "Xóa loại đơn vị" },
+
+  { "name": "CREATE_LEAVE_TYPE", "description": "Thêm loại nghỉ mới" },
+  { "name": "VIEW_LEAVE_TYPE", "description": "Xem danh sách loại nghỉ" },
+  { "name": "UPDATE_LEAVE_TYPE", "description": "Cập nhật loại nghỉ" },
+  { "name": "DELETE_LEAVE_TYPE", "description": "Xóa loại nghỉ" },
+
+  { "name": "CREATE_LEAVE_REQUEST", "description": "Tạo đơn xin nghỉ" },
+  { "name": "VIEW_LEAVE_REQUEST", "description": "Xem danh sách và chi tiết đơn xin nghỉ" },
+  { "name": "UPDATE_LEAVE_REQUEST", "description": "Cập nhật đơn xin nghỉ" },
+  { "name": "DELETE_LEAVE_REQUEST", "description": "Xóa đơn xin nghỉ" },
+  { "name": "APPROVE_LEAVE_REQUEST", "description": "Duyệt đơn xin nghỉ" },
+
+  { "name": "VIEW_LEAVE_BALANCE", "description": "Xem số ngày phép" },
+  { "name": "MANAGE_LEAVE_BALANCE", "description": "Quản lý số ngày phép" }
+]

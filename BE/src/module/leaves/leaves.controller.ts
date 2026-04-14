@@ -1,0 +1,179 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  Request,
+  UseGuards,
+} from '@nestjs/common';
+import { LeavesService } from './leaves.service';
+import {
+  CreateLeaveRequestDto,
+  UpdateLeaveRequestDto,
+  ApproveLeaveRequestDto,
+  RejectLeaveRequestDto,
+  UnitApproveLeaveRequestDto,
+  BatchCreateSoldierLeaveRequestDto,
+} from './dto/leave-request.dto';
+import {
+  CreateLeaveBalanceDto,
+  UpdateLeaveBalanceDto,
+} from './dto/leave-balance.dto';
+import { JwtAuthGuard } from '../../auth/passport/jwt-auth.guard';
+import { Roles } from 'src/decorator/roles.decorator';
+
+@UseGuards(JwtAuthGuard)
+@Controller('leaves')
+export class LeavesController {
+  constructor(private readonly leavesService: LeavesService) {}
+
+  // ─────── Leave Request Endpoints ────────
+  @Post('requests/batch-soldier')
+  @Roles('USER')
+  batchCreateForSoldiers(
+    @Body() dto: BatchCreateSoldierLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.batchCreateForSoldiers(dto, req.user);
+  }
+
+  @Post('requests')
+  @Roles('USER')
+  createLeaveRequest(
+    @Body() createLeaveRequestDto: CreateLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.createLeaveRequest(createLeaveRequestDto, req.user);
+  }
+
+  @Get('requests')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  findAllLeaveRequests(
+    @Query('userId') userId?: string,
+    @Query('status') status?: string,
+    @Query('soldierId') soldierId?: string,
+    @Query('unitId') unitId?: string,
+    @Request() req?: any,
+  ) {
+    return this.leavesService.findAllLeaveRequests(req?.user, {
+      userId,
+      status: status as any,
+      soldierId,
+      unitId,
+    });
+  }
+
+  @Get('requests/:id')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  findOneLeaveRequest(@Param('id') id: string, @Request() req: any) {
+    return this.leavesService.findOneLeaveRequest(id, req.user);
+  }
+
+  @Put('requests/:id')
+  @Roles('USER')
+  updateLeaveRequest(
+    @Param('id') id: string,
+    @Body() updateLeaveRequestDto: UpdateLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.updateLeaveRequest(id, updateLeaveRequestDto, req.user);
+  }
+
+  @Post('requests/:id/unit-approve')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  unitApproveLeaveRequest(
+    @Param('id') id: string,
+    @Body() unitApproveLeaveRequestDto: UnitApproveLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.unitApproveLeaveRequest(
+      id,
+      unitApproveLeaveRequestDto,
+      req.user,
+    );
+  }
+
+  @Post('requests/:id/approve')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  approveLeaveRequest(
+    @Param('id') id: string,
+    @Body() approveLeaveRequestDto: ApproveLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.approveLeaveRequest(id, approveLeaveRequestDto, req.user);
+  }
+
+  @Post('requests/:id/reject')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  rejectLeaveRequest(
+    @Param('id') id: string,
+    @Body() rejectLeaveRequestDto: RejectLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.rejectLeaveRequest(id, rejectLeaveRequestDto, req.user);
+  }
+
+  @Delete('requests/:id')
+  @Roles('USER')
+  removeLeaveRequest(@Param('id') id: string, @Request() req: any) {
+    return this.leavesService.removeLeaveRequest(id, req.user);
+  }
+
+  // ─────── Leave Balance Endpoints ────────
+  @Post('balances')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  createLeaveBalance(@Body() createLeaveBalanceDto: CreateLeaveBalanceDto) {
+    return this.leavesService.createLeaveBalance(createLeaveBalanceDto);
+  }
+
+  @Get('balances')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  findAllLeaveBalances(
+    @Query('userId') userId?: string,
+    @Query('year') year?: string,
+  ) {
+    return this.leavesService.findAllLeaveBalances({
+      userId,
+      year: year ? parseInt(year, 10) : undefined,
+    });
+  }
+
+  @Get('balances/:id')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  findOneLeaveBalance(@Param('id') id: string) {
+    return this.leavesService.findOneLeaveBalance(id);
+  }
+
+  @Put('balances/:id')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  updateLeaveBalance(
+    @Param('id') id: string,
+    @Body() updateLeaveBalanceDto: UpdateLeaveBalanceDto,
+  ) {
+    return this.leavesService.updateLeaveBalance(id, updateLeaveBalanceDto);
+  }
+
+  @Delete('balances/:id')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  removeLeaveBalance(@Param('id') id: string) {
+    return this.leavesService.removeLeaveBalance(id);
+  }
+
+  @Get('balances/user/:userId/remaining')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  getRemainingLeaveDays(
+    @Param('userId') userId: string,
+    @Query('leaveTypeId') leaveTypeId: string,
+    @Query('year') year: string,
+  ) {
+    return this.leavesService.getRemainingLeaveDays(
+      userId,
+      leaveTypeId,
+      parseInt(year, 10),
+    );
+  }
+}

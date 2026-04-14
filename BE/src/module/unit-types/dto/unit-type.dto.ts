@@ -1,0 +1,35 @@
+import { IsString, IsOptional, IsNumber } from 'class-validator';
+
+export class CreateUnitTypeDto {
+  @IsString()
+  code: string;
+
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsNumber()
+  orderIndex?: number;
+}
+
+export class UpdateUnitTypeDto {
+  @IsOptional()
+  @IsString()
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsNumber()
+  orderIndex?: number;
+}

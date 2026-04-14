@@ -1,0 +1,375 @@
+{
+  "metadata": {
+    "exportedAt": "2026-03-30T15:24:01.539Z",
+    "version": "1.0.0"
+  },
+  "unitTypes": [
+    {
+      "code": "TIEU_DOI",
+      "name": "Tiểu đội",
+      "description": null,
+      "orderIndex": 1
+    },
+    {
+      "code": "TRUNG_DOI",
+      "name": "Trung đội",
+      "description": null,
+      "orderIndex": 2
+    },
+    {
+      "code": "DAI_DOI",
+      "name": "Đại đội",
+      "description": null,
+      "orderIndex": 3
+    },
+    {
+      "code": "TIEU_DOAN",
+      "name": "Tiểu đoàn",
+      "description": null,
+      "orderIndex": 4
+    }
+  ],
+  "ranks": [
+    {
+      "code": "BINH_NHI",
+      "name": "Binh nhì",
+      "description": null,
+      "orderIndex": 1
+    },
+    {
+      "code": "BINH_NHAT",
+      "name": "Binh nhất",
+      "description": null,
+      "orderIndex": 2
+    },
+    {
+      "code": "HA_SI",
+      "name": "Hạ sĩ",
+      "description": null,
+      "orderIndex": 3
+    },
+    {
+      "code": "TRUNG_SI",
+      "name": "Trung sĩ",
+      "description": null,
+      "orderIndex": 4
+    },
+    {
+      "code": "THUONG_SI",
+      "name": "Thượng sĩ",
+      "description": null,
+      "orderIndex": 5
+    }
+  ],
+  "leaveTypes": [
+    {
+      "code": "TRANH_THU",
+      "name": "Đăng ký tranh thủ theo tuần",
+      "description": "Đăng ký tranh thủ theo tuần, theo tỷ lệ phần trăm quân số từng loại đơn vị",
+      "requestMode": "WEEKLY_PERCENTAGE",
+      "defaultDays": 0,
+      "fixedAnnualQuota": false,
+      "requiresWeekNumber": true,
+      "scheduleDescription": "Theo khung thời gian tranh thủ từng tuần do đơn vị quy định",
+      "unitTypeQuotaConfig": [
+        {
+          "percentage": 10,
+          "unitTypeCode": "TIEU_DOI"
+        },
+        {
+          "percentage": 15,
+          "unitTypeCode": "TRUNG_DOI"
+        },
+        {
+          "percentage": 20,
+          "unitTypeCode": "DAI_DOI"
+        },
+        {
+          "percentage": 25,
+          "unitTypeCode": "TIEU_DOAN"
+        }
+      ],
+      "orderIndex": 1
+    },
+    {
+      "code": "PHEP_THUONG",
+      "name": "Nghỉ phép thường",
+      "description": "Nghỉ phép thường theo thời gian cụ thể",
+      "requestMode": "DATE_RANGE",
+      "defaultDays": 12,
+      "fixedAnnualQuota": false,
+      "requiresWeekNumber": false,
+      "scheduleDescription": null,
+      "unitTypeQuotaConfig": null,
+      "orderIndex": 2
+    },
+    {
+      "code": "PHEP_DAC_BIET",
+      "name": "Nghỉ phép đặc biệt",
+      "description": "Mỗi quân nhân có cố định 10 ngày phép đặc biệt",
+      "requestMode": "DATE_RANGE",
+      "defaultDays": 10,
+      "fixedAnnualQuota": true,
+      "requiresWeekNumber": false,
+      "scheduleDescription": null,
+      "unitTypeQuotaConfig": null,
+      "orderIndex": 3
+    }
+  ],
+  "units": [
+    {
+      "code": "001",
+      "name": "Đơn vị gốc",
+      "parentCode": null,
+      "level": 0,
+      "commander": "Mặc định",
+      "notes": "Đơn vị được tạo tự động từ seed"
+    },
+    {
+      "code": "001.001",
+      "name": "Tiểu đoàn 1",
+      "parentCode": "001",
+      "unitTypeCode": "TIEU_DOAN",
+      "level": 1,
+      "commander": "Nguyễn Văn Trung",
+      "notes": null
+    },
+    {
+      "code": "001.002",
+      "name": "Tiểu đoàn 2",
+      "parentCode": "001",
+      "unitTypeCode": "TIEU_DOAN",
+      "level": 1,
+      "commander": "Trần Hữu Quang",
+      "notes": null
+    },
+    {
+      "code": "001.001.001",
+      "name": "Đại đội 1",
+      "parentCode": "001.001",
+      "unitTypeCode": "DAI_DOI",
+      "level": 2,
+      "commander": "Lê Văn Minh",
+      "notes": null
+    },
+    {
+      "code": "001.001.002",
+      "name": "Đại đội 2",
+      "parentCode": "001.001",
+      "unitTypeCode": "DAI_DOI",
+      "level": 2,
+      "commander": "Phạm Anh Tuấn",
+      "notes": null
+    },
+    {
+      "code": "001.002.001",
+      "name": "Đại đội 3",
+      "parentCode": "001.002",
+      "unitTypeCode": "DAI_DOI",
+      "level": 2,
+      "commander": "Đỗ Quang Huy",
+      "notes": null
+    },
+    {
+      "code": "001.001.001.001",
+      "name": "Trung đội 1",
+      "parentCode": "001.001.001",
+      "unitTypeCode": "TRUNG_DOI",
+      "level": 3,
+      "commander": null,
+      "notes": null
+    },
+    {
+      "code": "001.001.001.002",
+      "name": "Trung đội 2",
+      "parentCode": "001.001.001",
+      "unitTypeCode": "TRUNG_DOI",
+      "level": 3,
+      "commander": null,
+      "notes": null
+    },
+    {
+      "code": "001.001.002.001",
+      "name": "Trung đội 3",
+      "parentCode": "001.001.002",
+      "unitTypeCode": "TRUNG_DOI",
+      "level": 3,
+      "commander": null,
+      "notes": null
+    },
+    {
+      "code": "001.002.001.001",
+      "name": "Trung đội 4",
+      "parentCode": "001.002.001",
+      "unitTypeCode": "TRUNG_DOI",
+      "level": 3,
+      "commander": null,
+      "notes": null
+    }
+  ],
+  "users": [
+    {
+      "email": "user_dd1@gmail.com",
+      "passwordHash": "$2b$10$6CUZTG.ApXPb63rzvNzC1eWjxieUAnkx5IVOTUAAJMiaxv7tAV2U.",
+      "firstName": "Trần ",
+      "lastName": "Minh Đức",
+      "phoneNumber": "0347520424",
+      "blocked": false,
+      "unitCode": "001.001.001",
+      "roles": [
+        "USER"
+      ]
+    },
+    {
+      "email": "admin@gmail.com",
+      "passwordHash": "$2b$10$E/iLq9t0Iuult8hf7NYwaup5Gl1nzHxwOKoPu.copV83AkoviIyTC",
+      "firstName": "System",
+      "lastName": "Admin",
+      "phoneNumber": null,
+      "blocked": false,
+      "unitCode": null,
+      "roles": [
+        "ADMIN"
+      ]
+    },
+    {
+      "email": "user_dd3@gmail.com",
+      "passwordHash": "$2b$10$.c/dMyOP8emoIN357SvMe.ZxHbr9dQrDcKi4vdMS3dQVcestIbYPK",
+      "firstName": "Phạm",
+      "lastName": "Đức Long",
+      "phoneNumber": "0867625715",
+      "blocked": false,
+      "unitCode": "001.002.001",
+      "roles": [
+        "USER"
+      ]
+    },
+    {
+      "email": "superadmin@gmail.com",
+      "passwordHash": "$2b$10$2A/pFgz3HT3CcANJmWZpl.eRhuL3rZ1iDJ/VdGUdpFtA4KeTgxa/S",
+      "firstName": "Super",
+      "lastName": "Admin",
+      "phoneNumber": null,
+      "blocked": false,
+      "unitCode": null,
+      "roles": [
+        "SUPER_ADMIN"
+      ]
+    },
+    {
+      "email": "user_trd1@gmail.com",
+      "passwordHash": "$2b$10$m3x9V1oOK2HMttzg12HuAu355IktOLyVbxo1xqdCULmaxyduqZZZ2",
+      "firstName": "Đỗ ",
+      "lastName": "Minh Quân",
+      "phoneNumber": "",
+      "blocked": false,
+      "unitCode": "001.001.001.001",
+      "roles": [
+        "USER"
+      ]
+    },
+    {
+      "email": "user@gmail.com",
+      "passwordHash": "$2b$10$N7R2WEvaMsFpAx/ZOT77QuNPx.9AgLx0VnORRpUuLEKGHCDIiqb6y",
+      "firstName": "Default",
+      "lastName": "User",
+      "phoneNumber": null,
+      "blocked": false,
+      "unitCode": "001",
+      "roles": [
+        "USER"
+      ]
+    },
+    {
+      "email": "user_td1@gmail.com",
+      "passwordHash": "$2b$10$kJBTNwFrWlPS5GtAKbs7POHa2Q.P.yL6perGwWYzDO2WGbfhZGx4K",
+      "firstName": "Nguyễn ",
+      "lastName": "Hoàng Sơn",
+      "phoneNumber": "0917104616",
+      "blocked": false,
+      "unitCode": "001.001",
+      "roles": [
+        "USER"
+      ]
+    },
+    {
+      "email": "user_dd2@gmail.com",
+      "passwordHash": "$2b$10$8U.1njVapZXCXgwdGTW2kOkLpvThTExCoWdzjNOHrNhw5m9x7mJ0y",
+      "firstName": "Lê ",
+      "lastName": "Thanh Tùng",
+      "phoneNumber": "0389890002",
+      "blocked": false,
+      "unitCode": "001.001.002",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "soldiers": [
+    {
+      "fullName": "Đỗ Văn E",
+      "unitCode": "001.001.002",
+      "rankCode": "BINH_NHI",
+      "militaryIdNumber": "QN-005",
+      "residentialAddress": "Hưng Yên",
+      "distanceToUnit": 33,
+      "enlistmentDate": "2021-05-22",
+      "yearsOfService": 5,
+      "totalLeaveDays": 10,
+      "usedLeaveDays": 2,
+      "notes": null
+    },
+    {
+      "fullName": "Lê Văn C",
+      "unitCode": "001.001.002.001",
+      "rankCode": "TRUNG_SI",
+      "militaryIdNumber": "QN-003",
+      "residentialAddress": "Hải Dương",
+      "distanceToUnit": 62,
+      "enlistmentDate": "2018-03-15",
+      "yearsOfService": 8,
+      "totalLeaveDays": 12,
+      "usedLeaveDays": 8,
+      "notes": null
+    },
+    {
+      "fullName": "Nguyễn Văn A",
+      "unitCode": "001.001.001",
+      "rankCode": "BINH_NHAT",
+      "militaryIdNumber": "QN-001",
+      "residentialAddress": "Hà Nội",
+      "distanceToUnit": 15,
+      "enlistmentDate": "2020-02-10",
+      "yearsOfService": 6,
+      "totalLeaveDays": 12,
+      "usedLeaveDays": 3,
+      "notes": ""
+    },
+    {
+      "fullName": "Phạm Văn D",
+      "unitCode": "001.002.001.001",
+      "rankCode": "THUONG_SI",
+      "militaryIdNumber": "QN-004",
+      "residentialAddress": "Nam Dinh",
+      "distanceToUnit": 110,
+      "enlistmentDate": "2017-11-20",
+      "yearsOfService": 9,
+      "totalLeaveDays": 12,
+      "usedLeaveDays": 4,
+      "notes": null
+    },
+    {
+      "fullName": "Trần Văn B",
+      "unitCode": "001.001.001.002",
+      "rankCode": "HA_SI",
+      "militaryIdNumber": "QN-002",
+      "residentialAddress": "Bắc Ninh",
+      "distanceToUnit": 40,
+      "enlistmentDate": "2019-09-01",
+      "yearsOfService": 7,
+      "totalLeaveDays": 12,
+      "usedLeaveDays": 6,
+      "notes": null
+    }
+  ]
+}

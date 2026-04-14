@@ -1,0 +1,1 @@
+import{ah as i}from"./index-ZOiMUj9Q.js";const s=(e,t)=>Array.isArray(e)?{data:e,total:e.length,page:t.page??1,pageSize:t.pageSize??e.length,totalPages:1}:e,r={listAll:e=>i.get("/permissions/list-all-permission",{params:e}).then(t=>({...t,data:s(t.data,e)}))};export{r as p};
