@@ -31,8 +31,8 @@ export class Unit {
   @JoinColumn({ name: 'unitTypeId' })
   unitType?: UnitType | null;
 
-  @Column({ default: 0 })
-  level: number; // 0 = gốc, 1 = cấp 1, v.v.
+  @Column({ default: 1 })
+  level: number; // 1 = gốc, 2 = cấp 2, v.v.
 
   @Column({ nullable: true })
   commander: string; // Chỉ huy đơn vị

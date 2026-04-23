@@ -55,10 +55,10 @@ export class LeaveRequest {
   @JoinColumn({ name: 'leaveTypeId' })
   leaveType?: LeaveType;
 
-  @Column({ type: 'date' })
+  @Column({ type: 'datetime' })
   startDate: Date; // Ngày bắt đầu
 
-  @Column({ type: 'date' })
+  @Column({ type: 'datetime' })
   endDate: Date; // Ngày kết thúc
 
   @Column({ type: 'decimal', precision: 6, scale: 1, default: 1 })
@@ -82,7 +82,7 @@ export class LeaveRequest {
   @Column({ nullable: true })
   unitApprovedBy?: string;
 
-  @Column({ type: 'date', nullable: true })
+  @Column({ type: 'datetime', nullable: true })
   unitApprovedDate?: Date;
 
   @Column({ type: 'text', nullable: true })
@@ -91,11 +91,18 @@ export class LeaveRequest {
   @Column({ nullable: true })
   approvedBy?: string; // Người duyệt
 
-  @Column({ type: 'date', nullable: true })
+  @Column({ type: 'datetime', nullable: true })
   approvedDate?: Date;
 
   @Column({ type: 'text', nullable: true })
   approvalNotes?: string; // Ghi chú khi duyệt
+
+  // Các trường cho phê duyệt đa cấp
+  @Column({ type: 'varchar', nullable: true })
+  currentApprovingUnitId?: string | null;
+
+  @Column({ type: 'json', nullable: true })
+  approvalHistory?: any;
 
   // Các trường cho tranh thủ theo tuần (Utilizer Leave)
   @Column({ type: 'int', nullable: true })

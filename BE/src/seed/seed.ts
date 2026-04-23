@@ -563,7 +563,7 @@ async function ensureDefaultRootUnit(
         code: '001',
         name: 'Đơn vị gốc',
         parentId: null,
-        level: 0,
+        level: 1,
         commander: 'Mặc định',
         notes: 'Đơn vị được tạo tự động từ seed',
       }),
@@ -604,7 +604,7 @@ async function ensureUnitTree(
           code: item.code,
           name: item.name,
           parentId: parentUnit.id,
-          level: Number(parentUnit.level || 0) + 1,
+          level: Number(parentUnit.level || 1) + 1,
           commander: item.commander,
           notes: item.notes,
           unitTypeId: unitType?.id,
@@ -613,7 +613,7 @@ async function ensureUnitTree(
     } else {
       unit.name = item.name;
       unit.parentId = parentUnit.id;
-      unit.level = Number(parentUnit.level || 0) + 1;
+      unit.level = Number(parentUnit.level || 1) + 1;
       unit.commander = item.commander as any;
       unit.notes = item.notes as any;
       unit.unitTypeId = unitType?.id;

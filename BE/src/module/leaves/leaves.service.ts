@@ -19,11 +19,15 @@ import {
   RejectLeaveRequestDto,
   UnitApproveLeaveRequestDto,
   BatchCreateSoldierLeaveRequestDto,
+  BatchApproveLeaveRequestDto,
+  BatchRejectLeaveRequestDto,
 } from './dto/leave-request.dto';
 import {
   CreateLeaveBalanceDto,
   UpdateLeaveBalanceDto,
 } from './dto/leave-balance.dto';
+import * as ExcelJS from 'exceljs';
+import { Document, Paragraph, TextRun, Packer, AlignmentType } from 'docx';
 
 @Injectable()
 export class LeavesService {
@@ -187,6 +191,8 @@ export class LeavesService {
         status: LeaveRequestStatus.UNIT_PENDING,
         submittedUnitId: targetUser.unitId,
         submittedUnitLevel: targetUser.unit?.level,
+        currentApprovingUnitId: targetUser.unitId,
+        approvalHistory: [],
       },
     );
     return await this.leaveRequestRepository.save(leaveRequest);
@@ -201,7 +207,19 @@ export class LeavesService {
     }
 
     const results: LeaveRequest[] = [];
-    for (const soldierId of dto.soldierIds) {
+    const items = dto.requests ?? (dto.soldierIds?.map(id => ({
+      soldierId: id,
+      startDate: dto.startDate!,
+      endDate: dto.endDate!,
+      leaveDays: dto.leaveDays!,
+      reason: dto.reason,
+      notes: dto.notes,
+      weekNumber: dto.weekNumber,
+      utilizationPercentage: dto.utilizationPercentage,
+    })) || []);
+
+    for (const item of items) {
+      const soldierId = item.soldierId;
       const soldier = await this.soldierRepository.findOne({
         where: { id: soldierId },
         relations: ['unit'],
@@ -219,22 +237,24 @@ export class LeavesService {
       // Kiểm tra ngày phép còn lại từ Soldier entity
       if (leaveType.code !== LeaveTypeEnum.TRANH_THU) {
         const remaining = Number(soldier.totalLeaveDays) - Number(soldier.usedLeaveDays);
-        if (Number(dto.leaveDays) > remaining) continue;
+        if (Number(item.leaveDays) > remaining) continue;
       }
 
       const leaveRequest = this.leaveRequestRepository.create({
         soldierId: soldier.id,
         leaveTypeId: dto.leaveTypeId,
-        startDate: new Date(dto.startDate),
-        endDate: new Date(dto.endDate),
-        leaveDays: dto.leaveDays,
-        reason: dto.reason,
-        notes: dto.notes,
-        weekNumber: dto.weekNumber,
-        utilizationPercentage: dto.utilizationPercentage,
+        startDate: item.startDate,
+        endDate: item.endDate,
+        leaveDays: item.leaveDays,
+        reason: item.reason,
+        notes: item.notes,
+        weekNumber: item.weekNumber,
+        utilizationPercentage: item.utilizationPercentage,
         status: LeaveRequestStatus.UNIT_PENDING,
         submittedUnitId: soldier.unitId,
         submittedUnitLevel: soldier.unit?.level,
+        currentApprovingUnitId: soldier.unitId,
+        approvalHistory: [],
       });
       results.push(await this.leaveRequestRepository.save(leaveRequest));
     }
@@ -243,7 +263,14 @@ export class LeavesService {
 
   async findAllLeaveRequests(
     requester: any,
-    filters?: { userId?: string; status?: LeaveRequestStatus; soldierId?: string; unitId?: string },
+    filters?: { 
+      userId?: string; 
+      status?: LeaveRequestStatus; 
+      soldierId?: string; 
+      unitId?: string;
+      fromDate?: string;
+      toDate?: string;
+    },
   ) {
     const query = this.leaveRequestRepository
       .createQueryBuilder('lr')
@@ -278,14 +305,23 @@ export class LeavesService {
     }
 
     if (filters?.unitId) {
+      const unitIds = await this.getAccessibleUnitIds(filters.unitId);
       query.andWhere(
-        '(user.unitId = :unitId OR soldier.unitId = :unitId)',
-        { unitId: filters.unitId },
+        '(user.unitId IN (:...filterUnitIds) OR soldier.unitId IN (:...filterUnitIds))',
+        { filterUnitIds: unitIds },
       );
     }
     
     if (filters?.status) {
       query.andWhere('lr.status = :status', { status: filters.status });
+    }
+
+    if (filters?.fromDate) {
+      query.andWhere('lr.startDate >= :fromDate', { fromDate: `${filters.fromDate} 00:00:00` });
+    }
+
+    if (filters?.toDate) {
+      query.andWhere('lr.startDate <= :toDate', { toDate: `${filters.toDate} 23:59:59` });
     }
 
     return await query.orderBy('lr.createdAt', 'DESC').getMany();
@@ -318,23 +354,7 @@ export class LeavesService {
     unitApproveLeaveRequestDto: UnitApproveLeaveRequestDto,
     requester: any,
   ) {
-    const existing = await this.findLeaveRequestInScope(id, requester);
-    if (!existing) {
-      throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
-    }
-
-    if (existing.status !== LeaveRequestStatus.UNIT_PENDING) {
-      throw new BadRequestException('Đơn nghỉ không ở trạng thái chờ duyệt cấp đơn vị');
-    }
-
-    await this.leaveRequestRepository.update(id, {
-      status: LeaveRequestStatus.UNIT_APPROVED,
-      unitApprovedBy: unitApproveLeaveRequestDto.approvedBy || requester?.id,
-      unitApprovedDate: new Date(),
-      unitApprovalNotes: unitApproveLeaveRequestDto.approvalNotes,
-    });
-
-    return this.findOneLeaveRequest(id, requester);
+    return this.approveLeaveRequest(id, unitApproveLeaveRequestDto, requester);
   }
 
   async approveLeaveRequest(
@@ -347,26 +367,59 @@ export class LeavesService {
       throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
     }
 
-    if (existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
-      throw new BadRequestException('Đơn nghỉ phải được duyệt cấp đơn vị trước khi ADMIN duyệt');
+    if (existing.status !== LeaveRequestStatus.UNIT_PENDING && existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
+      throw new BadRequestException('Đơn nghỉ không ở trạng thái chờ duyệt');
     }
 
-    const updateData = {
-      status: LeaveRequestStatus.APPROVED,
+    const currentUnitId = existing.currentApprovingUnitId;
+    if (!currentUnitId) {
+      throw new BadRequestException('Đơn nghỉ đã thõa mãn điều kiện duyệt');
+    }
+
+    const roles: string[] = requester?.roles ?? [];
+    const isSuperAdmin = roles.includes('SUPER_ADMIN');
+    const isAdmin = roles.includes('ADMIN') || isSuperAdmin;
+
+    if (!isAdmin) {
+      throw new ForbiddenException('Chỉ tài khoản quản lý đơn vị mới có quyền duyệt/từ chối đơn.');
+    }
+
+    if (requester?.unitId !== currentUnitId) {
+      throw new ForbiddenException('Bạn không thuộc đơn vị đang được yêu cầu duyệt đơn này.');
+    }
+
+    const currentUnit = await this.unitRepository.findOne({ where: { id: currentUnitId } });
+    const history = existing.approvalHistory || [];
+    history.push({
+      unitId: currentUnitId,
+      unitName: currentUnit?.name || '',
       approvedBy: approveLeaveRequestDto.approvedBy || requester?.id,
-      approvedDate: new Date(),
+      approvedAt: new Date().toISOString(),
+      notes: approveLeaveRequestDto.approvalNotes || '',
+      action: 'APPROVED'
+    });
+
+    let nextStatus = LeaveRequestStatus.UNIT_APPROVED;
+    let nextApprovingUnitId = currentUnit?.parentId || null;
+
+    if (!nextApprovingUnitId) {
+      nextStatus = LeaveRequestStatus.APPROVED;
+    }
+
+    await this.leaveRequestRepository.update(id, {
+      status: nextStatus,
+      currentApprovingUnitId: nextApprovingUnitId,
+      approvalHistory: history,
+      approvedBy: nextStatus === LeaveRequestStatus.APPROVED ? (approveLeaveRequestDto.approvedBy || requester?.id) : existing.approvedBy,
+      approvedDate: nextStatus === LeaveRequestStatus.APPROVED ? new Date() : existing.approvedDate,
       approvalNotes: approveLeaveRequestDto.approvalNotes,
-    };
+    });
 
-    await this.leaveRequestRepository.update(id, updateData);
-
-    // Update leave balance
-    const leaveRequest = await this.findOneLeaveRequest(id, requester);
-    if (leaveRequest?.leaveTypeId) {
+    if (nextStatus === LeaveRequestStatus.APPROVED && existing.leaveTypeId) {
       await this.leaveBalanceRepository.increment(
-        { userId: leaveRequest.userId, leaveTypeId: leaveRequest.leaveTypeId },
+        { userId: existing.userId, leaveTypeId: existing.leaveTypeId },
         'usedDays',
-        leaveRequest.leaveDays,
+        existing.leaveDays,
       );
     }
 
@@ -383,8 +436,36 @@ export class LeavesService {
       throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
     }
 
+    if (existing.status !== LeaveRequestStatus.UNIT_PENDING && existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
+      throw new BadRequestException('Đơn nghỉ không ở trạng thái chờ duyệt');
+    }
+
+    const currentUnitId = existing.currentApprovingUnitId;
+    const roles: string[] = requester?.roles ?? [];
+    const isSuperAdmin = roles.includes('SUPER_ADMIN');
+    const isAdmin = roles.includes('ADMIN') || isSuperAdmin;
+
+    if (!isAdmin) {
+      throw new ForbiddenException('Chỉ tài khoản quản lý đơn vị mới có quyền duyệt/từ chối đơn.');
+    }
+
+    if (requester?.unitId !== currentUnitId) {
+      throw new ForbiddenException('Bạn không thuộc đơn vị đang được yêu cầu duyệt đơn này.');
+    }
+
+    const history = existing.approvalHistory || [];
+    history.push({
+      unitId: existing.currentApprovingUnitId,
+      approvedBy: rejectLeaveRequestDto.approvedBy || requester?.id,
+      approvedAt: new Date().toISOString(),
+      notes: rejectLeaveRequestDto.approvalNotes || '',
+      action: 'REJECTED'
+    });
+
     const updateData = {
       status: LeaveRequestStatus.REJECTED,
+      currentApprovingUnitId: null,
+      approvalHistory: history,
       approvedBy: rejectLeaveRequestDto.approvedBy || requester?.id,
       approvedDate: new Date(),
       approvalNotes: rejectLeaveRequestDto.approvalNotes,
@@ -392,6 +473,38 @@ export class LeavesService {
 
     await this.leaveRequestRepository.update(id, updateData);
     return await this.findOneLeaveRequest(id, requester);
+  }
+
+  async batchApproveLeaveRequests(dto: BatchApproveLeaveRequestDto, requester: any) {
+    const results: LeaveRequest[] = [];
+    for (const id of dto.ids) {
+      try {
+        const res = await this.approveLeaveRequest(id, {
+          approvedBy: dto.approvedBy,
+          approvalNotes: dto.approvalNotes
+        }, requester);
+        if (res) results.push(res);
+      } catch (err) {
+        console.error(`Batch approve failed for ${id}:`, err.message);
+      }
+    }
+    return results;
+  }
+
+  async batchRejectLeaveRequests(dto: BatchRejectLeaveRequestDto, requester: any) {
+    const results: LeaveRequest[] = [];
+    for (const id of dto.ids) {
+      try {
+        const res = await this.rejectLeaveRequest(id, {
+          approvedBy: dto.approvedBy,
+          approvalNotes: dto.approvalNotes
+        }, requester);
+        if (res) results.push(res);
+      } catch (err) {
+        console.error(`Batch reject failed for ${id}:`, err.message);
+      }
+    }
+    return results;
   }
 
   async removeLeaveRequest(id: string, requester: any) {
@@ -446,6 +559,55 @@ export class LeavesService {
 
   async removeLeaveBalance(id: string) {
     return await this.leaveBalanceRepository.delete(id);
+  }
+
+  // ─────── Export ────────
+  async exportWord(id: string, requester: any): Promise<Buffer> {
+    const existing = await this.findLeaveRequestInScope(id, requester);
+    if (!existing) throw new NotFoundException('Không tìm thấy đơn nghỉ');
+
+    const doc = new Document({
+      sections: [{
+        properties: {},
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [new TextRun({ text: 'ĐƠN XIN NGHỈ', bold: true, size: 32 })],
+          }),
+          new Paragraph({ text: '' }),
+          new Paragraph({ text: `Kính gửi: Chỉ huy các cấp` }),
+          new Paragraph({ text: `Tên tôi là: ${existing.soldier?.fullName || ((existing.user?.lastName || '') + ' ' + (existing.user?.firstName || '')).trim()}` }),
+          new Paragraph({ text: `Đơn vị: ${existing.soldier?.unit?.name || existing.user?.unit?.name || ''}` }),
+          new Paragraph({ text: `Lý do: ${existing.reason || ''}` }),
+          new Paragraph({ text: `Số ngày nghỉ: ${existing.leaveDays} ngày` }),
+          new Paragraph({ text: `Trạng thái: ${existing.status}` }),
+        ],
+      }],
+    });
+    
+    return await Packer.toBuffer(doc);
+  }
+
+  async exportExcel(id: string, requester: any): Promise<Buffer> {
+    const existing = await this.findLeaveRequestInScope(id, requester);
+    if (!existing) throw new NotFoundException('Không tìm thấy đơn nghỉ');
+
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Don Xin Nghi');
+    
+    sheet.columns = [
+      { header: 'Trường', key: 'field', width: 30 },
+      { header: 'Giá trị', key: 'value', width: 50 },
+    ];
+    
+    sheet.addRow({ field: 'Họ tên', value: existing.soldier?.fullName || ((existing.user?.lastName || '') + ' ' + (existing.user?.firstName || '')).trim() });
+    sheet.addRow({ field: 'Đơn vị', value: existing.soldier?.unit?.name || existing.user?.unit?.name || '' });
+    sheet.addRow({ field: 'Lý do', value: existing.reason || '' });
+    sheet.addRow({ field: 'Thời gian', value: `${existing.startDate} đến ${existing.endDate}` });
+    sheet.addRow({ field: 'Trạng thái', value: existing.status });
+    
+    const uint8Array = await workbook.xlsx.writeBuffer();
+    return Buffer.from(uint8Array);
   }
 
   // ─────── Helper Methods ────────

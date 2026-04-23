@@ -45,12 +45,32 @@ const AssignPermissionsModal: React.FC<Props> = ({
     if (open && roleDetail) {
       form.setFieldsValue({
         permissionIds:
-          roleDetail.rolePermissions?.map((rp) => rp.permissionId) ?? [],
+          roleDetail.rolePermissions?.map((rp: any) => rp.permission?.id || rp.permissionId).filter(Boolean) ?? [],
       });
     } else if (open) {
       form.resetFields();
     }
   }, [open, roleDetail, form]);
+
+  const getGroupName = (permName: string) => {
+    if (permName.includes('USER') || permName.includes('AVATAR')) return 'Quản lý Người dùng';
+    if (permName.includes('ROLE') || permName.includes('PERMISSION')) return 'Phân quyền';
+    if (permName.includes('UNIT')) return 'Quản lý Đơn vị';
+    if (permName.includes('RANK')) return 'Quản lý Cấp bậc';
+    if (permName.includes('LEAVE_TYPE') || permName.includes('LEAVE_BALANCE')) return 'Cấu hình Nghỉ phép';
+    if (permName.includes('LEAVE_REQUEST')) return 'Quản lý Đơn nghỉ';
+    return 'Khác';
+  };
+
+  const groupedPermissions = React.useMemo(() => {
+    const groups: Record<string, typeof allPermissions> = {};
+    allPermissions.forEach((perm) => {
+      const g = getGroupName(perm.name);
+      if (!groups[g]) groups[g] = [];
+      groups[g].push(perm);
+    });
+    return groups;
+  }, [allPermissions]);
 
   const handleSelectAll = () => {
     form.setFieldValue(
@@ -111,20 +131,27 @@ const AssignPermissionsModal: React.FC<Props> = ({
 
         <Form.Item name="permissionIds" label="Danh sách quyền" initialValue={[]}>
           <Checkbox.Group style={{ width: '100%' }}>
-            <Row gutter={[8, 8]}>
-              {allPermissions.map((permission) => (
-                <Col span={12} key={permission.id}>
-                  <Checkbox value={permission.id}>
-                    <span style={{ fontWeight: 500 }}>{permission.name}</span>
-                    {permission.description && (
-                      <span style={{ color: '#888', fontSize: 11, marginLeft: 4 }}>
-                        - {permission.description}
-                      </span>
-                    )}
-                  </Checkbox>
-                </Col>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {Object.entries(groupedPermissions).map(([groupName, perms]) => (
+                <div key={groupName} style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: 12 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 8, color: '#1677ff' }}>{groupName}</div>
+                  <Row gutter={[8, 8]}>
+                    {perms.map((permission) => (
+                      <Col span={12} key={permission.id}>
+                        <Checkbox value={permission.id}>
+                          <span style={{ fontWeight: 500 }}>{permission.name}</span>
+                          {permission.description && (
+                            <span style={{ color: '#888', fontSize: 11, marginLeft: 4 }}>
+                              - {permission.description}
+                            </span>
+                          )}
+                        </Checkbox>
+                      </Col>
+                    ))}
+                  </Row>
+                </div>
               ))}
-            </Row>
+            </div>
           </Checkbox.Group>
         </Form.Item>
       </Form>

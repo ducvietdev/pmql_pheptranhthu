@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull } from 'typeorm';
 import { Unit } from '../../entity/unit.entity';
@@ -7,7 +7,7 @@ import { CreateUnitDto } from './dto/create-unit.dto';
 import { UpdateUnitDto } from './dto/update-unit.dto';
 
 @Injectable()
-export class UnitsService {
+export class UnitsService implements OnModuleInit {
   constructor(
     @InjectRepository(Unit)
     private readonly unitRepo: Repository<Unit>,
@@ -16,7 +16,33 @@ export class UnitsService {
     private readonly unitTypeRepo: Repository<UnitType>,
   ) {}
 
-  private async getAccessibleUnitIds(unitId: string): Promise<string[]> {
+  async onModuleInit() {
+    await this.fixUnitLevels();
+  }
+
+  private async fixUnitLevels() {
+    const all = await this.unitRepo.find({ order: { code: 'ASC' } });
+    const map = new Map<string, Unit>();
+    for (const u of all) map.set(u.id, u);
+
+    for (const u of all) {
+      let expectedLevel = 1;
+      if (u.parentId) {
+        const parent = map.get(u.parentId);
+        if (parent) {
+          expectedLevel = parent.level + 1;
+        }
+      }
+      
+      if (u.level !== expectedLevel) {
+        u.level = expectedLevel;
+        await this.unitRepo.update(u.id, { level: expectedLevel });
+        console.log(`[UnitsService] Fixed level for unit ${u.code}: ${expectedLevel}`);
+      }
+    }
+  }
+
+  async getAccessibleUnitIds(unitId: string): Promise<string[]> {
     const units = await this.unitRepo.find({
       select: ['id', 'parentId'],
       order: { code: 'ASC' },
@@ -76,7 +102,7 @@ export class UnitsService {
     const code = await this.generateCode(dto.parentId);
     const level = dto.parentId
       ? (await this.unitRepo.findOne({ where: { id: dto.parentId } }))!.level + 1
-      : 0;
+      : 1;
 
     const unit = this.unitRepo.create({
       ...dto,

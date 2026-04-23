@@ -2,6 +2,7 @@ import React from 'react';
 import { Card, Form, Input, Button, Typography, App } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { authApi } from '@/api/auth.api';
 import { useAuthStore } from '@/stores/auth.store';
 import type { ProfileUser } from '@/types';
@@ -19,6 +20,11 @@ const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const { setAuth } = useAuthStore();
   const { message: msg } = App.useApp();
+  const qc = useQueryClient();
+
+  React.useEffect(() => {
+    qc.clear();
+  }, [qc]);
 
   const handleSubmit = async (values: LoginForm) => {
     setLoading(true);

@@ -1,1 +1,0 @@
-import{ah as t}from"./index-ZOiMUj9Q.js";const l={findAll:()=>t.get("/leave-types"),findOne:e=>t.get(`/leave-types/${e}`),create:e=>t.post("/leave-types",e),update:(e,p)=>t.put(`/leave-types/${e}`,p),delete:e=>t.delete(`/leave-types/${e}`)};export{l};

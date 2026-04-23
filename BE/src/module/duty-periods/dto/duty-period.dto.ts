@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   Min,
 } from 'class-validator';
 
@@ -130,3 +131,125 @@ export class DeleteDutyAssignmentDto {
   @IsDateString()
   date: string;
 }
+
+export class UpdateDutyAssignmentDto {
+  @IsOptional()
+  @IsUUID()
+  unitId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  soldierId?: string;
+
+  @IsOptional()
+  @IsDateString()
+  date?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+// ──── UnitDutySchedule DTOs (ADMIN-level) ────────────────────────────────────
+
+/**
+ * ADMIN/SUPER_ADMIN tạo lịch phân công đơn vị trực theo ngày.
+ * Chỉ định đơn vị nào phải trực vào ngày nào + % quân số yêu cầu.
+ */
+export class CreateUnitDutyScheduleDto {
+  @IsUUID()
+  unitId: string;
+
+  @IsDateString()
+  date: string; // YYYY-MM-DD
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  dutyPercentage?: number;
+
+  @IsOptional()
+  @IsString()
+  commanderName?: string;
+
+  @IsOptional()
+  @IsUUID()
+  commanderId?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class UpdateUnitDutyScheduleDto {
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  dutyPercentage?: number;
+
+  @IsOptional()
+  @IsString()
+  commanderName?: string;
+
+  @IsOptional()
+  @IsUUID()
+  commanderId?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class BatchUnitDutyScheduleItemDto {
+  @IsUUID()
+  unitId: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  dutyPercentage?: number;
+
+  @IsOptional()
+  @IsString()
+  commanderName?: string;
+
+  @IsOptional()
+  @IsUUID()
+  commanderId?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class BatchUnitDutyScheduleDto {
+  @IsDateString()
+  date: string; // YYYY-MM-DD
+
+  @IsNotEmpty()
+  items: BatchUnitDutyScheduleItemDto[];
+}
+
+export class GeneralUnitDutyScheduleItemDto {
+  @IsUUID()
+  unitId: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  dutyPercentage?: number;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class GeneralUnitDutyScheduleDto {
+  @IsNotEmpty()
+  items: GeneralUnitDutyScheduleItemDto[];
+}
+

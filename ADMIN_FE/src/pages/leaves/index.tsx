@@ -4,9 +4,9 @@ import {
   Button,
   Card,
   DatePicker,
-  Form,
   Input,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Table,
@@ -18,24 +18,27 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
-  PlusOutlined,
-  SafetyCertificateOutlined,
+  DeleteOutlined,
+  EyeOutlined,
 } from '@ant-design/icons';
-import dayjs from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { leaveRequestsApi } from '@/api/leaves.api';
 import { leaveTypesApi } from '@/api/leave-types.api';
 import { usersApi } from '@/api/users.api';
 import { useAuthStore } from '@/stores/auth.store';
-import type { LeaveRequest, LeaveRequestStatus, User, LeaveType } from '@/types';
+import type { LeaveRequest, LeaveRequestStatus, User, LeaveType, Unit } from '@/types';
+import { unitsApi } from '@/api/units.api';
 
 const { Title } = Typography;
-const { RangePicker } = DatePicker;
 
 const actionBtnStyle: React.CSSProperties = {
   width: 34,
   height: 34,
   borderRadius: 10,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
 };
 
 const STATUS_LABEL: Record<LeaveRequestStatus, string> = {
@@ -56,36 +59,45 @@ const STATUS_COLOR: Record<LeaveRequestStatus, string> = {
   CANCELLED: 'default',
 };
 
-interface LeaveRequestFormValues {
-  userId?: string;
+interface GroupedLeave {
+  id: string; // Grouping key
+  unitId: string;
+  unitName: string;
   leaveTypeId: string;
-  period: [dayjs.Dayjs, dayjs.Dayjs];
-  leaveDays: number;
-  reason?: string;
-  notes?: string;
+  leaveTypeName: string;
   weekNumber?: number;
-  utilizationPercentage?: number;
+  startDate: string;
+  endDate: string;
+  totalCount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  pendingCount: number;
+  items: LeaveRequest[];
 }
 
 const LeavesPage: React.FC = () => {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const authUser = useAuthStore((s) => s.user);
-  const [form] = Form.useForm<LeaveRequestFormValues>();
-  const [open, setOpen] = React.useState(false);
   const [statusFilter, setStatusFilter] = React.useState<LeaveRequestStatus | undefined>();
+  const [dateRange, setDateRange] = React.useState<[Dayjs, Dayjs] | null>(null);
+  const [detailOpen, setDetailOpen] = React.useState(false);
+  const [selectedGroup, setSelectedGroup] = React.useState<GroupedLeave | null>(null);
+  const [selectedRowKeys, setSelectedRowKeys] = React.useState<React.Key[]>([]);
+  const [rejectReason, setRejectReason] = React.useState<string>('');
+  const [rejectId, setRejectId] = React.useState<string | null>(null);
+  const [batchRejectIds, setBatchRejectIds] = React.useState<string[]>([]);
 
   const roles = authUser?.roles ?? [];
   const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
 
   const { data: leavesRes, isLoading } = useQuery({
-    queryKey: ['leave-requests', statusFilter],
-    queryFn: () => leaveRequestsApi.findAll({ status: statusFilter }),
-  });
-
-  const { data: leaveTypesRes } = useQuery({
-    queryKey: ['leave-types', 'all'],
-    queryFn: () => leaveTypesApi.findAll(),
+    queryKey: ['leave-requests', statusFilter, dateRange],
+    queryFn: () => leaveRequestsApi.findAll({ 
+      status: statusFilter,
+      fromDate: dateRange?.[0]?.format('YYYY-MM-DD'),
+      toDate: dateRange?.[1]?.format('YYYY-MM-DD'),
+    }),
   });
 
   const { data: usersRes } = useQuery({
@@ -94,14 +106,13 @@ const LeavesPage: React.FC = () => {
     enabled: isAdmin,
   });
 
-  const leaves: LeaveRequest[] = leavesRes?.data ?? [];
-  const leaveTypes = leaveTypesRes?.data ?? [];
+  const { data: unitsRes } = useQuery({
+    queryKey: ['units', 'all'],
+    queryFn: () => unitsApi.findAll(),
+  });
+
+  const rawLeaves: LeaveRequest[] = leavesRes?.data ?? [];
   const users: User[] = usersRes?.data?.data ?? [];
-  const selectedLeaveType = Form.useWatch('leaveTypeId', form);
-  const selectedLeaveTypeMeta = React.useMemo<LeaveType | undefined>(
-    () => leaveTypes.find((leaveType) => leaveType.id === selectedLeaveType),
-    [leaveTypes, selectedLeaveType],
-  );
 
   const usersById = React.useMemo(() => {
     const map = new Map<string, User>();
@@ -109,146 +120,185 @@ const LeavesPage: React.FC = () => {
     return map;
   }, [users]);
 
+  const unitsMap = React.useMemo(() => {
+    const map = new Map<string, Unit>();
+    (unitsRes?.data ?? []).forEach((u) => map.set(u.id, u));
+    return map;
+  }, [unitsRes]);
+
+  const getLevel2Ancestor = React.useCallback((unitId: string): Unit | null => {
+    let current = unitsMap.get(unitId);
+    while (current) {
+      if (current.level === 2) return current;
+      if (!current.parentId) break;
+      current = unitsMap.get(current.parentId);
+    }
+    return null;
+  }, [unitsMap]);
+
+  // Logic nhóm đơn theo Đơn vị + Loại nghỉ + Thời gian
+  const groupedLeaves = React.useMemo(() => {
+    const groups: Record<string, GroupedLeave> = {};
+
+    rawLeaves.forEach((item) => {
+      const immediateUnitId = item.soldier?.unitId || item.user?.unitId || 'no-unit';
+      const level2Unit = getLevel2Ancestor(immediateUnitId);
+      
+      const unitId = level2Unit?.id || immediateUnitId;
+      const unitName = level2Unit?.name || item.soldier?.unit?.name || item.user?.unit?.name || 'Chưa rõ đơn vị';
+      const typeId = item.leaveTypeId || 'no-type';
+      const typeName = item.leaveType?.name || 'Chưa rõ loại';
+      
+      // Khóa nhóm: Unit + Type + (Week or StartDate)
+      const timeKey = item.weekNumber ? `W${item.weekNumber}` : (item.startDate ? dayjs(item.startDate).format('YYYY-MM-DD') : 'no-date');
+      const key = `${unitId}-${typeId}-${timeKey}`;
+
+      if (!groups[key]) {
+        groups[key] = {
+          id: key,
+          unitId,
+          unitName,
+          leaveTypeId: typeId,
+          leaveTypeName: typeName,
+          weekNumber: item.weekNumber,
+          startDate: item.startDate,
+          endDate: item.endDate,
+          totalCount: 0,
+          approvedCount: 0,
+          rejectedCount: 0,
+          pendingCount: 0,
+          items: [],
+        };
+      }
+      
+      groups[key].totalCount++;
+      if (item.status === 'APPROVED') groups[key].approvedCount++;
+      else if (item.status === 'REJECTED') groups[key].rejectedCount++;
+      else if (item.status === 'UNIT_PENDING' || item.status === 'UNIT_APPROVED') groups[key].pendingCount++;
+      
+      groups[key].items.push(item);
+    });
+
+    return Object.values(groups).sort((a, b) => dayjs(b.startDate).diff(dayjs(a.startDate)));
+  }, [rawLeaves, getLevel2Ancestor]);
+
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ['leave-requests'] });
   };
 
-  const handleCreate = async () => {
+  const handleBatchApprove = async (ids: string[]) => {
     try {
-      const values = await form.validateFields();
-      const [startDate, endDate] = values.period;
-      await leaveRequestsApi.create({
-        userId: isAdmin ? values.userId : authUser?.id,
-        leaveTypeId: values.leaveTypeId,
-        startDate: startDate.format('YYYY-MM-DD'),
-        endDate: endDate.format('YYYY-MM-DD'),
-        leaveDays: values.leaveDays,
-        reason: values.reason,
-        notes: values.notes,
-        weekNumber: values.weekNumber,
-        utilizationPercentage: values.utilizationPercentage,
-      });
-      message.success('Đã tạo đơn nghỉ, chờ duyệt cấp đơn vị');
-      setOpen(false);
-      form.resetFields();
+      await leaveRequestsApi.batchApprove(ids);
+      message.success(`Đã duyệt ${ids.length} đơn`);
+      setDetailOpen(false);
       await refresh();
     } catch (error: any) {
-      if (error?.response?.data?.message) {
-        message.error(error.response.data.message);
-      }
+      message.error(error?.response?.data?.message || 'Duyệt thất bại');
     }
   };
 
-  const handleUnitApprove = async (id: string) => {
+  const handleBatchReject = async (ids: string[], reason?: string) => {
     try {
-      await leaveRequestsApi.unitApprove(id, {});
-      message.success('Đã duyệt cấp đơn vị');
-      await refresh();
-    } catch (error: any) {
-      message.error(error?.response?.data?.message || 'Duyệt cấp đơn vị thất bại');
-    }
-  };
-
-  const handleAdminApprove = async (id: string) => {
-    try {
-      await leaveRequestsApi.approve(id, {});
-      message.success('ADMIN đã duyệt đơn thành công');
-      await refresh();
-    } catch (error: any) {
-      message.error(error?.response?.data?.message || 'Duyệt ADMIN thất bại');
-    }
-  };
-
-  const handleReject = async (id: string) => {
-    try {
-      await leaveRequestsApi.reject(id, {});
-      message.success('Đã từ chối đơn nghỉ');
+      await leaveRequestsApi.batchReject(ids, reason);
+      message.success(`Đã từ chối ${ids.length} đơn`);
+      setDetailOpen(false);
+      setRejectId(null);
+      setBatchRejectIds([]);
       await refresh();
     } catch (error: any) {
       message.error(error?.response?.data?.message || 'Từ chối thất bại');
     }
   };
 
-  const columns = [
+  const groupColumns = [
     {
-      title: 'Quân nhân',
-      key: 'user',
-      render: (_: unknown, record: LeaveRequest) => {
-        const user = record.user || usersById.get(record.userId || '');
-        const fullName = [user?.firstName, user?.lastName].filter(Boolean).join(' ');
-        return (
-          <Space direction="vertical" size={0}>
-            <span style={{ fontWeight: 600 }}>{fullName || user?.email || record.userId}</span>
-            <span style={{ color: '#888', fontSize: 12 }}>{user?.email || ''}</span>
-          </Space>
-        );
-      },
+      title: 'STT',
+      key: 'stt',
+      width: 60,
+      align: 'center' as const,
+      render: (_: any, __: any, index: number) => index + 1,
+    },
+    {
+      title: 'Đơn vị',
+      dataIndex: 'unitName',
+      key: 'unitName',
+      render: (v: string) => <b>{v}</b>,
     },
     {
       title: 'Loại nghỉ',
-      key: 'leaveType',
-      render: (_: unknown, record: LeaveRequest) => record.leaveType?.name || '—',
+      dataIndex: 'leaveTypeName',
+      key: 'leaveTypeName',
+    },
+
+    {
+      title: 'Số quân nhân',
+      key: 'count',
+      render: (_: any, rec: GroupedLeave) => <Tag color="blue">{rec.items.length} quân nhân</Tag>,
     },
     {
-      title: 'Thời gian',
-      key: 'period',
-      render: (_: unknown, record: LeaveRequest) => `${record.startDate} → ${record.endDate}`,
-    },
-    {
-      title: 'Số ngày',
-      dataIndex: 'leaveDays',
-      key: 'leaveDays',
-    },
-    {
-      title: 'Trạng thái',
-      dataIndex: 'status',
-      key: 'status',
-      render: (status: LeaveRequestStatus) => (
-        <Tag color={STATUS_COLOR[status]} icon={status === 'UNIT_PENDING' ? <ClockCircleOutlined /> : undefined}>
-          {STATUS_LABEL[status]}
-        </Tag>
+      title: 'Tình trạng',
+      key: 'status_summary',
+      render: (_: any, rec: GroupedLeave) => (
+        <Space wrap>
+          {rec.pendingCount > 0 && <Tag color="processing">Chờ duyệt: {rec.pendingCount}</Tag>}
+          {rec.approvedCount > 0 && <Tag color="success">Đã duyệt: {rec.approvedCount}</Tag>}
+          {rec.rejectedCount > 0 && <Tag color="error">Từ chối: {rec.rejectedCount}</Tag>}
+        </Space>
       ),
     },
     {
       title: 'Hành động',
       key: 'actions',
-      width: 180,
-      render: (_: unknown, record: LeaveRequest) => {
-        if (!isAdmin) return null;
+      width: 150,
+      render: (_: unknown, rec: GroupedLeave) => {
+        const hasPending = rec.items.some(item => isAdmin && authUser?.unitId === item.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(item.status));
         return (
           <Space>
-            {record.status === 'UNIT_PENDING' ? (
-              <Tooltip title="Duyệt cấp đơn vị">
-                <Button
-                  shape="circle"
-                  style={{ ...actionBtnStyle, borderColor: '#1677ff' }}
-                  icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#1677ff' }} />}
-                  onClick={() => handleUnitApprove(record.id)}
-                />
-              </Tooltip>
-            ) : null}
-
-            {record.status === 'UNIT_APPROVED' ? (
-              <Tooltip title="Duyệt ADMIN">
-                <Button
-                  shape="circle"
-                  style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
-                  icon={<SafetyCertificateOutlined style={{ fontSize: 16, color: '#52c41a' }} />}
-                  onClick={() => handleAdminApprove(record.id)}
-                />
-              </Tooltip>
-            ) : null}
-
-            {(record.status === 'UNIT_PENDING' || record.status === 'UNIT_APPROVED') ? (
-              <Tooltip title="Từ chối">
-                <Button
-                  shape="circle"
-                  style={{ ...actionBtnStyle, borderColor: '#ff4d4f' }}
-                  icon={<CloseCircleOutlined style={{ fontSize: 16, color: '#ff4d4f' }} />}
-                  onClick={() => handleReject(record.id)}
-                />
-              </Tooltip>
-            ) : null}
+            <Tooltip title="Xem chi tiết">
+              <Button
+                shape="circle"
+                style={{ ...actionBtnStyle, borderColor: '#1677ff' }}
+                icon={<EyeOutlined style={{ fontSize: 16, color: '#1677ff' }} />}
+                onClick={() => {
+                  setSelectedGroup(rec);
+                  setDetailOpen(true);
+                  setSelectedRowKeys([]);
+                }}
+              />
+            </Tooltip>
+            {hasPending && (
+              <>
+                <Tooltip title="Phê duyệt toàn bộ">
+                  <Popconfirm
+                    title="Duyệt tất cả đơn trong nhóm này?"
+                    onConfirm={() => handleBatchApprove(rec.items.map(i => i.id))}
+                    okText="Duyệt"
+                    cancelText="Hủy"
+                  >
+                    <Button
+                      shape="circle"
+                      style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
+                      icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#52c41a' }} />}
+                    />
+                  </Popconfirm>
+                </Tooltip>
+                <Tooltip title="Từ chối toàn bộ">
+                  <Popconfirm
+                    title="Từ chối tất cả đơn trong nhóm này?"
+                    onConfirm={() => handleBatchReject(rec.items.map(i => i.id))}
+                    okText="Từ chối"
+                    cancelText="Hủy"
+                    okButtonProps={{ danger: true }}
+                  >
+                    <Button
+                      shape="circle"
+                      style={{ ...actionBtnStyle, borderColor: '#ff4d4f' }}
+                      icon={<CloseCircleOutlined style={{ fontSize: 16, color: '#ff4d4f' }} />}
+                    />
+                  </Popconfirm>
+                </Tooltip>
+              </>
+            )}
           </Space>
         );
       },
@@ -258,7 +308,7 @@ const LeavesPage: React.FC = () => {
   return (
     <div>
       <Title level={4} style={{ marginBottom: 16 }}>
-        Quản lý đơn nghỉ phép
+        Quản lý đơn nghỉ (Tổng hợp theo Đơn vị)
       </Title>
 
       <Card>
@@ -277,15 +327,18 @@ const LeavesPage: React.FC = () => {
             ))}
           </Select>
 
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>
-            Tạo đơn nghỉ
-          </Button>
+          <DatePicker.RangePicker
+            placeholder={['Từ ngày', 'Đến ngày']}
+            style={{ width: 300 }}
+            value={dateRange}
+            onChange={(dates) => setDateRange(dates as any)}
+          />
         </Space>
 
         <Table
           rowKey="id"
-          dataSource={leaves}
-          columns={columns}
+          dataSource={groupedLeaves}
+          columns={groupColumns}
           loading={isLoading}
           pagination={{ pageSize: 10 }}
           scroll={{ x: 1000 }}
@@ -293,102 +346,149 @@ const LeavesPage: React.FC = () => {
       </Card>
 
       <Modal
-        open={open}
-        title="Tạo đơn nghỉ"
-        onCancel={() => setOpen(false)}
-        onOk={handleCreate}
-        okText="Gửi đơn"
-        cancelText="Hủy"
-        destroyOnClose
+        title={`Chi tiết đơn nghỉ - ${selectedGroup?.unitName}`}
+        open={detailOpen}
+        onCancel={() => setDetailOpen(false)}
+        width={900}
+        footer={[
+          <Button key="close" onClick={() => setDetailOpen(false)}>Đóng</Button>,
+          isAdmin && (
+            <React.Fragment key="actions">
+              <Button 
+                danger 
+                disabled={selectedRowKeys.length === 0}
+                onClick={() => {
+                  setBatchRejectIds(selectedRowKeys.map(k => k.toString()));
+                  setRejectReason('');
+                }}
+              >
+                Từ chối {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length})` : 'đã chọn'}
+              </Button>
+              <Button 
+                type="primary" 
+                disabled={selectedRowKeys.length === 0}
+                onClick={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}
+              >
+                Phê duyệt {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length})` : 'đã chọn'}
+              </Button>
+            </React.Fragment>
+          )
+        ]}
       >
-        <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
-          {isAdmin ? (
-            <Form.Item
-              name="userId"
-              label="Quân nhân"
-              rules={[{ required: true, message: 'Vui lòng chọn quân nhân' }]}
-            >
-              <Select showSearch optionFilterProp="label" placeholder="Chọn quân nhân">
-                {users.map((user) => {
-                  const fullName = [user.firstName, user.lastName].filter(Boolean).join(' ');
-                  return (
-                    <Select.Option
-                      key={user.id}
-                      value={user.id}
-                      label={`${fullName || user.email} - ${user.email}`}
-                    >
-                      {fullName || user.email} - {user.email}
-                    </Select.Option>
-                  );
-                })}
-              </Select>
-            </Form.Item>
-          ) : null}
+        <Table
+          size="small"
+          dataSource={selectedGroup?.items || []}
+          rowKey="id"
+          rowSelection={isAdmin ? {
+            selectedRowKeys,
+            onChange: (keys) => setSelectedRowKeys(keys),
+            getCheckboxProps: (item: LeaveRequest) => {
+              const canApproveItem = isAdmin && authUser?.unitId === item.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(item.status);
+              return { disabled: !canApproveItem };
+            },
+          } : undefined}
+          columns={[
+            {
+              title: 'STT',
+              key: 'stt',
+              width: 60,
+              align: 'center' as const,
+              render: (_: any, __: any, index: number) => index + 1,
+            },
+            {
+              title: 'Quân nhân',
+              key: 'soldier',
+              render: (_: any, item: LeaveRequest) => {
+                const s = item.soldier;
+                const u = item.user || usersById.get(item.userId || '');
+                const name = s?.fullName || [u?.firstName, u?.lastName].filter(Boolean).join(' ');
+                return <b>{name}</b>;
+              }
+            },
+            {
+              title: 'Lý do xin',
+              dataIndex: 'reason',
+              key: 'reason',
+            },
+            {
+              title: 'Thời gian',
+              key: 'period',
+              render: (_: any, item: LeaveRequest) => (
+                <div style={{ fontSize: 12 }}>
+                  {dayjs(item.startDate).format('HH:mm DD/MM/YYYY')} → {dayjs(item.endDate).format('HH:mm DD/MM/YYYY')}
+                </div>
+              )
+            },
 
-          <Form.Item
-            name="leaveTypeId"
-            label="Loại nghỉ"
-            rules={[{ required: true, message: 'Vui lòng chọn loại nghỉ' }]}
-          >
-            <Select placeholder="Chọn loại nghỉ">
-              {leaveTypes.map((leaveType) => (
-                <Select.Option key={leaveType.id} value={leaveType.id}>
-                  {leaveType.name}
-                </Select.Option>
-              ))}
-            </Select>
-          </Form.Item>
+            {
+              title: 'Trạng thái',
+              dataIndex: 'status',
+              key: 'status',
+              render: (status: LeaveRequestStatus) => (
+                <Tag color={STATUS_COLOR[status]}>{STATUS_LABEL[status]}</Tag>
+              ),
+            },
+            {
+              title: 'Thao tác',
+              key: 'actions',
+              width: 120,
+              render: (_: any, item: LeaveRequest) => {
+                const canApproveItem = isAdmin && authUser?.unitId === item.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(item.status);
+                return (
+                <Space>
+                  {canApproveItem && (
+                    <>
+                      <Tooltip title="Từ chối với lý do">
+                        <Button 
+                          shape="circle"
+                          style={{ ...actionBtnStyle, borderColor: '#ff4d4f' }}
+                          icon={<CloseCircleOutlined style={{ fontSize: 16, color: '#ff4d4f' }} />} 
+                          onClick={() => {
+                            setRejectId(item.id);
+                            setRejectReason('');
+                          }}
+                        />
+                      </Tooltip>
+                      <Tooltip title="Phê duyệt nhanh">
+                        <Button 
+                          shape="circle"
+                          style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
+                          icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#52c41a' }} />} 
+                          onClick={() => handleBatchApprove([item.id])}
+                        />
+                      </Tooltip>
+                    </>
+                  )}
+                </Space>
+              )}
+            }
+          ]}
+          pagination={false}
+        />
 
-          {selectedLeaveTypeMeta?.scheduleDescription ? (
-            <div style={{ marginBottom: 12, color: '#666' }}>
-              {selectedLeaveTypeMeta.scheduleDescription}
-            </div>
-          ) : null}
-
-          <Form.Item
-            name="period"
-            label="Thời gian nghỉ"
-            rules={[{ required: true, message: 'Vui lòng chọn khoảng thời gian' }]}
-          >
-            <RangePicker format="YYYY-MM-DD" style={{ width: '100%' }} />
-          </Form.Item>
-
-          <Form.Item
-            name="leaveDays"
-            label="Số ngày nghỉ"
-            rules={[{ required: true, message: 'Vui lòng nhập số ngày nghỉ' }]}
-          >
-            <Input type="number" min={0.5} step={0.5} placeholder="Ví dụ: 2" />
-          </Form.Item>
-
-          {selectedLeaveTypeMeta?.requestMode === 'WEEKLY_PERCENTAGE' ? (
-            <>
-              <Form.Item
-                name="weekNumber"
-                label="Tuần đăng ký"
-                rules={[{ required: true, message: 'Vui lòng nhập tuần đăng ký' }]}
-              >
-                <Input type="number" min={1} max={53} placeholder="Ví dụ: 12" />
-              </Form.Item>
-
-              <Form.Item
-                name="utilizationPercentage"
-                label="Tỷ lệ tranh thủ (%)"
-                rules={[{ required: true, message: 'Vui lòng nhập tỷ lệ tranh thủ' }]}
-              >
-                <Input type="number" min={0} max={100} step={1} placeholder="Ví dụ: 15" />
-              </Form.Item>
-            </>
-          ) : null}
-
-          <Form.Item name="reason" label="Lý do nghỉ">
-            <Input.TextArea rows={3} placeholder="Nhập lý do" />
-          </Form.Item>
-
-          <Form.Item name="notes" label="Ghi chú">
-            <Input.TextArea rows={2} placeholder="Ghi chú thêm" />
-          </Form.Item>
-        </Form>
+        <Modal
+          title="Lý do từ chối"
+          open={!!rejectId || batchRejectIds.length > 0}
+          onCancel={() => {
+            setRejectId(null);
+            setBatchRejectIds([]);
+          }}
+          onOk={async () => {
+            const ids = rejectId ? [rejectId] : batchRejectIds;
+            if (ids.length === 0) return;
+            await handleBatchReject(ids, rejectReason);
+          }}
+        >
+          <div style={{ marginBottom: 8 }}>
+            {rejectId ? "Từ chối 1 quân nhân" : `Từ chối ${batchRejectIds.length} quân nhân đã chọn`}
+          </div>
+          <Input.TextArea 
+            rows={4} 
+            placeholder="Nhập lý do không cho quân nhân này nghỉ..." 
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+          />
+        </Modal>
       </Modal>
     </div>
   );

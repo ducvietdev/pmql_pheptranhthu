@@ -1,0 +1,1 @@
+import{H as t}from"./index-DwyljBNs.js";const r={findAll:()=>t.get("/ranks"),findOne:e=>t.get(`/ranks/${e}`),create:e=>t.post("/ranks",e),update:(e,a)=>t.put(`/ranks/${e}`,a),delete:e=>t.delete(`/ranks/${e}`)};export{r};

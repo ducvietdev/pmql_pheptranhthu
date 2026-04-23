@@ -14,12 +14,24 @@ export interface CreateLeaveRequestPayload {
   utilizationPercentage?: number;
 }
 
-export interface BatchCreateSoldierLeavePayload {
-  soldierIds: string[];
-  leaveTypeId: string;
+export interface SoldierLeaveRequestItem {
+  soldierId: string;
   startDate: string;
   endDate: string;
   leaveDays: number;
+  reason?: string;
+  notes?: string;
+  weekNumber?: number;
+  utilizationPercentage?: number;
+}
+
+export interface BatchCreateSoldierLeavePayload {
+  soldierIds?: string[];
+  requests?: SoldierLeaveRequestItem[];
+  leaveTypeId: string;
+  startDate?: string;
+  endDate?: string;
+  leaveDays?: number;
   reason?: string;
   notes?: string;
   weekNumber?: number;
@@ -53,7 +65,14 @@ export interface CreateLeaveBalancePayload {
 
 // ─────── Leave Request APIs ────────
 export const leaveRequestsApi = {
-  findAll: (filters?: { userId?: string; status?: LeaveRequestStatus; soldierId?: string; unitId?: string }) =>
+  findAll: (filters?: { 
+    userId?: string; 
+    status?: LeaveRequestStatus; 
+    soldierId?: string; 
+    unitId?: string;
+    fromDate?: string;
+    toDate?: string;
+  }) =>
     apiClient.get<LeaveRequest[]>('/leaves/requests', { params: filters }),
 
   findOne: (id: string) => apiClient.get<LeaveRequest>(`/leaves/requests/${id}`),
@@ -76,7 +95,35 @@ export const leaveRequestsApi = {
   reject: (id: string, data: RejectLeaveRequestPayload) =>
     apiClient.post<LeaveRequest>(`/leaves/requests/${id}/reject`, data),
 
+  batchApprove: (ids: string[], notes?: string) =>
+    apiClient.post<LeaveRequest[]>('/leaves/requests/batch-approve', { ids, approvalNotes: notes }),
+
+  batchReject: (ids: string[], notes?: string) =>
+    apiClient.post<LeaveRequest[]>('/leaves/requests/batch-reject', { ids, approvalNotes: notes }),
+
   delete: (id: string) => apiClient.delete(`/leaves/requests/${id}`),
+
+  exportWord: async (id: string) => {
+    const res = await apiClient.get(`/leaves/requests/${id}/export/word`, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(new Blob([res.data]));
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `DonXinNghi_${id}.docx`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  },
+
+  exportExcel: async (id: string) => {
+    const res = await apiClient.get(`/leaves/requests/${id}/export/excel`, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(new Blob([res.data]));
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `DonXinNghi_${id}.xlsx`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  },
 };
 
 // ─────── Leave Balance APIs ────────

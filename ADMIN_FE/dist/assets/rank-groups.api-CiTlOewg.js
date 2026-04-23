@@ -1,1 +1,0 @@
-import{ah as e}from"./index-ZOiMUj9Q.js";const t={findAll:()=>e.get("/rank-groups"),findOne:r=>e.get(`/rank-groups/${r}`),create:r=>e.post("/rank-groups",r),update:(r,p)=>e.put(`/rank-groups/${r}`,p),delete:r=>e.delete(`/rank-groups/${r}`)};export{t as r};

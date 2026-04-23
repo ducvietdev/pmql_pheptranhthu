@@ -18,6 +18,8 @@ import {
   Row,
   Col,
   Alert,
+  Drawer,
+  Timeline,
 } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -27,6 +29,9 @@ import {
   ClockCircleOutlined,
   EditOutlined,
   SendOutlined,
+  EyeOutlined,
+  FileWordOutlined,
+  FileExcelOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -36,6 +41,14 @@ import { useAuthStore } from '@/stores/auth.store';
 import type { DutyPeriod, DutyPeriodStatus, DutyReport } from '@/types';
 
 const { Title, Text } = Typography;
+const actionBtnStyle: React.CSSProperties = {
+  width: 34,
+  height: 34,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  borderRadius: 10,
+};
 
 const STATUS_LABEL: Record<DutyPeriodStatus, string> = {
   UPCOMING: 'Sắp diễn ra',
@@ -74,6 +87,9 @@ const DutyReportsPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'SUBMITTED' | 'PENDING' | 'APPROVED'>('ALL');
+
+  const [detailVisible, setDetailVisible] = useState(false);
+  const [selectedReport, setSelectedReport] = useState<DutyReport | null>(null);
 
   const { data: periodData } = useQuery({
     queryKey: ['duty-period', dutyPeriodId],
@@ -234,48 +250,79 @@ const DutyReportsPage: React.FC = () => {
     {
       title: 'Thao tác',
       key: 'actions',
-      width: isAdmin ? 180 : 110,
-      render: (_: unknown, rec: DutyReport) => (
-        <Space size={4}>
-          {!isAdmin && rec.status !== 'APPROVED' && (
-            <Tooltip title={rec.status === 'SUBMITTED' ? 'Cập nhật báo cáo' : 'Nộp báo cáo'}>
-              <Button
-                type={rec.status === 'SUBMITTED' ? 'default' : 'primary'}
-                size="small"
-                icon={rec.status === 'SUBMITTED' ? <EditOutlined /> : <SendOutlined />}
-                onClick={() => openSubmitModal(rec)}
+      width: 220,
+      render: (_: unknown, rec: DutyReport) => {
+        const canApprove = (isAdmin || userUnitId === rec.currentApprovingUnitId) && rec.status === 'SUBMITTED';
+
+        return (
+          <Space size={8}>
+            {rec.id && (
+              <Tooltip title="Xem chi tiết">
+                <Button
+                  shape="circle"
+                  style={{ ...actionBtnStyle, borderColor: '#1677ff' }}
+                  icon={<EyeOutlined style={{ fontSize: 16, color: '#1677ff' }} />}
+                  onClick={() => {
+                    setSelectedReport(rec);
+                    setDetailVisible(true);
+                  }}
+                />
+              </Tooltip>
+            )}
+            {!isAdmin && rec.status !== 'APPROVED' && (
+              <Tooltip title={rec.status === 'SUBMITTED' ? 'Cập nhật báo cáo' : 'Nộp báo cáo'}>
+                <Button
+                  shape="circle"
+                  style={{ 
+                    ...actionBtnStyle, 
+                    borderColor: rec.status === 'SUBMITTED' ? '#faad14' : '#1677ff' 
+                  }}
+                  icon={rec.status === 'SUBMITTED' ? 
+                    <EditOutlined style={{ fontSize: 16, color: '#faad14' }} /> : 
+                    <SendOutlined style={{ fontSize: 16, color: '#1677ff' }} />
+                  }
+                  onClick={() => openSubmitModal(rec)}
+                />
+              </Tooltip>
+            )}
+            {canApprove && rec.id && (
+              <Popconfirm
+                title="Xác nhận phê duyệt báo cáo này?"
+                onConfirm={() => handleApprove(rec.id!)}
               >
-                {rec.status === 'SUBMITTED' ? 'Cập nhật' : 'Nộp BC'}
-              </Button>
-            </Tooltip>
-          )}
-          {isAdmin && rec.status === 'SUBMITTED' && rec.id && (
-            <Popconfirm
-              title="Xác nhận phê duyệt?"
-              description="Phê duyệt báo cáo quân số của đơn vị này?"
-              onConfirm={() => handleApprove(rec.id!)}
-              okText="Phê duyệt"
-              cancelText="Hủy"
-            >
-              <Button
-                size="small"
-                type="primary"
-                icon={<CheckOutlined />}
-                loading={approving === rec.id}
-                style={{ background: '#722ed1', borderColor: '#722ed1' }}
-              >
-                Duyệt
-              </Button>
-            </Popconfirm>
-          )}
-          {rec.status === 'APPROVED' && (
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              <CheckCircleOutlined style={{ color: '#722ed1', marginRight: 4 }} />
-              Đã duyệt
-            </Text>
-          )}
-        </Space>
-      ),
+                <Tooltip title="Phê duyệt">
+                  <Button
+                    shape="circle"
+                    style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
+                    icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#52c41a' }} />}
+                    loading={approving === rec.id}
+                  />
+                </Tooltip>
+              </Popconfirm>
+            )}
+            {rec.id && (
+              <Tooltip title="Xuất Word">
+                <Button
+                  shape="circle"
+                  style={{ ...actionBtnStyle, borderColor: '#108ee9' }}
+                  icon={<FileWordOutlined style={{ fontSize: 16, color: '#108ee9' }} />}
+                  onClick={() => dutyPeriodsApi.exportReportWord(rec.id!)}
+                />
+              </Tooltip>
+            )}
+            {rec.id && (
+              <Tooltip title="Xuất Excel">
+                <Button
+                  shape="circle"
+                  style={{ ...actionBtnStyle, borderColor: '#00a854' }}
+                  icon={<FileExcelOutlined style={{ fontSize: 16, color: '#00a854' }} />}
+                  onClick={() => dutyPeriodsApi.exportReportExcel(rec.id!)}
+                />
+              </Tooltip>
+            )}
+          </Space>
+        );
+      },
     },
   ];
 
@@ -459,6 +506,53 @@ const DutyReportsPage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
+
+      <Drawer
+        title="Chi tiết & Phê duyệt BC trực"
+        open={detailVisible}
+        onClose={() => setDetailVisible(false)}
+        width={450}
+      >
+        {selectedReport && (
+          <Space direction="vertical" style={{ width: '100%' }} size="large">
+            <div>
+              <Text type="secondary">Trạng thái hiện tại:</Text><br/>
+              {renderStatus(selectedReport)}
+            </div>
+            
+             <Card size="small" title="Tiến trình phê duyệt" bordered={false} style={{ background: '#fafafa' }}>
+               <Timeline
+                  items={
+                    (selectedReport.approvalHistory || []).map((step, idx) => ({
+                      color: step.action === 'APPROVED' ? 'green' : 'red',
+                      children: (
+                        <>
+                          <div style={{ fontWeight: 600 }}>{step.unitName} - {step.action === 'APPROVED' ? 'Đã duyệt' : 'Từ chối'}</div>
+                          <div style={{ fontSize: 12, color: 'gray' }}>{dayjs(step.approvedAt).format('HH:mm DD/MM/YYYY')}</div>
+                          {step.notes && <div>Ghi chú: {step.notes}</div>}
+                        </>
+                      )
+                    }))
+                  }
+               />
+               {(!selectedReport.approvalHistory || selectedReport.approvalHistory.length === 0) && (
+                 <Text type="secondary">Chưa có lịch sử phê duyệt</Text>
+               )}
+            </Card>
+
+            {(isAdmin || userUnitId === selectedReport.currentApprovingUnitId) && selectedReport.status === 'SUBMITTED' && (
+              <Space>
+                <Button type="primary" loading={approving === selectedReport.id} onClick={async () => {
+                  if (selectedReport.id) {
+                    await handleApprove(selectedReport.id);
+                    setDetailVisible(false);
+                  }
+                }}>Phê duyệt</Button>
+              </Space>
+            )}
+          </Space>
+        )}
+      </Drawer>
     </div>
   );
 };

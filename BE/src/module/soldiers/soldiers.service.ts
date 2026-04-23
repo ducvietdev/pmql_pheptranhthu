@@ -5,6 +5,7 @@ import { Soldier } from 'src/entity/soldier.entity';
 import { Unit } from 'src/entity/unit.entity';
 import { Rank } from 'src/entity/rank.entity';
 import { CreateSoldierDto, UpdateSoldierDto } from './dto/soldier.dto';
+import { UnitsService } from '../units/units.service';
 import { calculateLeaveDays } from 'src/helper/leave-days';
 
 @Injectable()
@@ -16,6 +17,7 @@ export class SoldiersService {
     private readonly unitRepository: Repository<Unit>,
     @InjectRepository(Rank)
     private readonly rankRepository: Repository<Rank>,
+    private readonly unitsService: UnitsService,
   ) {}
 
   private async validateRefs(unitId: string, rankId?: string) {
@@ -41,26 +43,7 @@ export class SoldiersService {
     return rank?.rankGroup?.code ?? null;
   }
 
-  private async getAccessibleUnitIds(rootUnitId: string): Promise<string[]> {
-    const units = await this.unitRepository.find({
-      select: ['id', 'parentId'],
-    });
 
-    const allowed = new Set<string>([rootUnitId]);
-    let changed = true;
-
-    while (changed) {
-      changed = false;
-      for (const unit of units) {
-        if (unit.parentId && allowed.has(unit.parentId) && !allowed.has(unit.id)) {
-          allowed.add(unit.id);
-          changed = true;
-        }
-      }
-    }
-
-    return [...allowed];
-  }
 
   async create(payload: CreateSoldierDto) {
     await this.validateRefs(payload.unitId, payload.rankId);
@@ -100,7 +83,7 @@ export class SoldiersService {
 
     if (!isSuperAdmin) {
       if (requester?.unitId) {
-        const accessibleUnitIds = await this.getAccessibleUnitIds(requester.unitId);
+        const accessibleUnitIds = await this.unitsService.getAccessibleUnitIds(requester.unitId);
         qb.andWhere('soldier.unitId IN (:...accessibleUnitIds)', { accessibleUnitIds });
       } else if (!isAdmin) {
         qb.andWhere('1 = 0');
@@ -108,7 +91,8 @@ export class SoldiersService {
     }
 
     if (unitId) {
-      qb.andWhere('soldier.unitId = :unitId', { unitId });
+      const accessibleIds = await this.unitsService.getAccessibleUnitIds(unitId);
+      qb.andWhere('soldier.unitId IN (:...accessibleIds)', { accessibleIds });
     }
 
     const [data, total] = await qb.getManyAndCount();

@@ -9,7 +9,9 @@ import {
   Query,
   Request,
   UseGuards,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { LeavesService } from './leaves.service';
 import {
   CreateLeaveRequestDto,
@@ -18,6 +20,8 @@ import {
   RejectLeaveRequestDto,
   UnitApproveLeaveRequestDto,
   BatchCreateSoldierLeaveRequestDto,
+  BatchApproveLeaveRequestDto,
+  BatchRejectLeaveRequestDto,
 } from './dto/leave-request.dto';
 import {
   CreateLeaveBalanceDto,
@@ -57,6 +61,8 @@ export class LeavesController {
     @Query('status') status?: string,
     @Query('soldierId') soldierId?: string,
     @Query('unitId') unitId?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
     @Request() req?: any,
   ) {
     return this.leavesService.findAllLeaveRequests(req?.user, {
@@ -64,6 +70,8 @@ export class LeavesController {
       status: status as any,
       soldierId,
       unitId,
+      fromDate,
+      toDate,
     });
   }
 
@@ -117,10 +125,50 @@ export class LeavesController {
     return this.leavesService.rejectLeaveRequest(id, rejectLeaveRequestDto, req.user);
   }
 
+  @Post('requests/batch-approve')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  batchApproveLeaveRequests(
+    @Body() dto: BatchApproveLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.batchApproveLeaveRequests(dto, req.user);
+  }
+
+  @Post('requests/batch-reject')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  batchRejectLeaveRequests(
+    @Body() dto: BatchRejectLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.batchRejectLeaveRequests(dto, req.user);
+  }
+
   @Delete('requests/:id')
   @Roles('USER')
   removeLeaveRequest(@Param('id') id: string, @Request() req: any) {
     return this.leavesService.removeLeaveRequest(id, req.user);
+  }
+
+  @Get('requests/:id/export/word')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  async exportLeaveWord(@Param('id') id: string, @Res() res: Response, @Request() req: any) {
+    const buffer = await this.leavesService.exportWord(id, req.user);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'Content-Disposition': `attachment; filename=DonXinNghi_${id}.docx`,
+    });
+    res.send(buffer);
+  }
+
+  @Get('requests/:id/export/excel')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  async exportLeaveExcel(@Param('id') id: string, @Res() res: Response, @Request() req: any) {
+    const buffer = await this.leavesService.exportExcel(id, req.user);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename=DonXinNghi_${id}.xlsx`,
+    });
+    res.send(buffer);
   }
 
   // ─────── Leave Balance Endpoints ────────

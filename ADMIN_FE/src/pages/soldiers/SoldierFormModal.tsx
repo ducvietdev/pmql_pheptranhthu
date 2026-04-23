@@ -10,6 +10,8 @@ import {
   Select,
   Tag,
   Typography,
+  Row,
+  Col,
 } from 'antd';
 import dayjs from 'dayjs';
 import { useQuery } from '@tanstack/react-query';
@@ -181,6 +183,7 @@ const SoldierFormModal: React.FC<Props> = ({ open, editSoldier, onClose, onSucce
   return (
     <Modal
       open={open}
+      width={800}
       title={isEdit ? 'Chỉnh sửa quân nhân' : 'Thêm quân nhân'}
       onCancel={onClose}
       destroyOnClose
@@ -192,80 +195,86 @@ const SoldierFormModal: React.FC<Props> = ({ open, editSoldier, onClose, onSucce
       ]}
     >
       <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
-        <Form.Item
-          name="fullName"
-          label="Họ tên quân nhân"
-          rules={[{ required: true, message: 'Vui lòng nhập họ tên quân nhân' }]}
-        >
-          <Input placeholder="Ví dụ: Nguyễn Văn A" />
-        </Form.Item>
+        <Row gutter={24}>
+          <Col span={12}>
+            <Form.Item
+              name="fullName"
+              label="Họ tên quân nhân"
+              rules={[{ required: true, message: 'Vui lòng nhập họ tên quân nhân' }]}
+            >
+              <Input placeholder="Ví dụ: Nguyễn Văn A" />
+            </Form.Item>
 
-        <Form.Item name="militaryIdNumber" label="Số hiệu quân nhân">
-          <Input placeholder="QN-001" />
-        </Form.Item>
+            <Form.Item name="militaryIdNumber" label="Số hiệu quân nhân">
+              <Input placeholder="QN-001" />
+            </Form.Item>
 
-        <Form.Item name="rankId" label="Cấp bậc">
-          <Select placeholder="Chọn cấp bậc" allowClear showSearch optionFilterProp="label">
-            {ranks.map((rank) => (
-              <Select.Option key={rank.id} value={rank.id} label={`${rank.code} ${rank.name}`}>
-                <Tag color="purple">{rank.code}</Tag> {rank.name}
-              </Select.Option>
-            ))}
-          </Select>
-        </Form.Item>
+            <Form.Item name="rankId" label="Cấp bậc">
+              <Select placeholder="Chọn cấp bậc" allowClear showSearch optionFilterProp="label">
+                {ranks.map((rank) => (
+                  <Select.Option key={rank.id} value={rank.id} label={`${rank.code} ${rank.name}`}>
+                    <Tag color="purple">{rank.code}</Tag> {rank.name}
+                  </Select.Option>
+                ))}
+              </Select>
+            </Form.Item>
 
-        <Form.Item
-          name="unitId"
-          label="Đơn vị trực thuộc"
-          rules={[{ required: true, message: 'Vui lòng chọn đơn vị' }]}
-        >
-          <Select placeholder="Chọn đơn vị" allowClear showSearch optionFilterProp="label">
-            {units.map((unit) => (
-              <Select.Option key={unit.id} value={unit.id} label={`${unit.code} ${unit.name}`}>
-                <Tag color="blue">{unit.code}</Tag> {unit.name}
-              </Select.Option>
-            ))}
-          </Select>
-        </Form.Item>
+            <Form.Item
+              name="unitId"
+              label="Đơn vị trực thuộc"
+              rules={[{ required: true, message: 'Vui lòng chọn đơn vị' }]}
+            >
+              <Select placeholder="Chọn đơn vị" allowClear showSearch optionFilterProp="label">
+                {units.map((unit) => (
+                  <Select.Option key={unit.id} value={unit.id} label={`${unit.code} ${unit.name}`}>
+                    <Tag color="blue">{unit.code}</Tag> {unit.name}
+                  </Select.Option>
+                ))}
+              </Select>
+            </Form.Item>
 
-        <Form.Item name="residentialAddress" label="Nơi thường trú">
-          <Input.TextArea rows={2} placeholder="Địa chỉ thường trú" />
-        </Form.Item>
+            <Form.Item name="residentialAddress" label="Nơi thường trú">
+              <Input placeholder="Địa chỉ thường trú" />
+            </Form.Item>
+          </Col>
 
-        <Form.Item name="distanceToUnit" label="Khoảng cách đến đơn vị (km)">
-          <InputNumber style={{ width: '100%' }} min={0} step={0.1} placeholder="Ví dụ: 120" />
-        </Form.Item>
+          <Col span={12}>
+            <Form.Item name="enlistmentDate" label="Ngày nhập ngũ">
+              <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
+            </Form.Item>
 
-        <Form.Item name="enlistmentDate" label="Ngày nhập ngũ">
-          <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
-        </Form.Item>
+            <Form.Item name="yearsOfService" label="Số năm công tác">
+              <InputNumber style={{ width: '100%' }} min={0} max={80} />
+            </Form.Item>
 
-        <Form.Item name="yearsOfService" label="Số năm công tác">
-          <InputNumber style={{ width: '100%' }} min={0} max={80} />
-        </Form.Item>
+            <Form.Item name="distanceToUnit" label="Khoảng cách đến đơn vị (km)">
+              <InputNumber style={{ width: '100%' }} min={0} step={0.1} placeholder="Ví dụ: 120" />
+            </Form.Item>
 
-        <Form.Item
-          name="totalLeaveDays"
-          label="Tổng số ngày phép"
-          extra={
-            breakdownLabel ? (
-              <Text type="success" style={{ fontSize: 12 }}>
-                🧮 {breakdownLabel}
-              </Text>
-            ) : undefined
-          }
-        >
-          <InputNumber
-            style={{ width: '100%' }}
-            min={0}
-            step={0.5}
-            disabled={computedLeaveDays !== null}
-          />
-        </Form.Item>
+            <Form.Item
+              name="totalLeaveDays"
+              label="Tổng số ngày phép"
+              extra={
+                breakdownLabel ? (
+                  <Text type="success" style={{ fontSize: 12 }}>
+                    🧮 {breakdownLabel}
+                  </Text>
+                ) : undefined
+              }
+            >
+              <InputNumber
+                style={{ width: '100%' }}
+                min={0}
+                step={0.5}
+                disabled={computedLeaveDays !== null}
+              />
+            </Form.Item>
 
-        <Form.Item name="usedLeaveDays" label="Số ngày đã đi">
-          <InputNumber style={{ width: '100%' }} min={0} step={0.5} />
-        </Form.Item>
+            <Form.Item name="usedLeaveDays" label="Số ngày đã đi">
+              <InputNumber style={{ width: '100%' }} min={0} step={0.5} />
+            </Form.Item>
+          </Col>
+        </Row>
 
         <Form.Item name="notes" label="Ghi chú">
           <Input.TextArea rows={2} />

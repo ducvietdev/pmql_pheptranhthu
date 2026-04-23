@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { DutyPeriod, DutyPeriodStatus } from '../../entity/duty-period.entity';
 import { DutyReport, DutyReportStatus } from '../../entity/duty-report.entity';
 import { DutyAssignment } from '../../entity/duty-assignment.entity';
+import { UnitDutySchedule } from '../../entity/unit-duty-schedule.entity';
 import { Unit } from '../../entity/unit.entity';
 import { Soldier } from '../../entity/soldier.entity';
 import {
@@ -12,7 +13,15 @@ import {
   CreateDutyReportDto,
   UpdateDutyReportDto,
   CreateDutyAssignmentDto,
+  UpdateDutyAssignmentDto,
+  CreateUnitDutyScheduleDto,
+  UpdateUnitDutyScheduleDto,
+  BatchUnitDutyScheduleDto,
+  GeneralUnitDutyScheduleDto,
 } from './dto/duty-period.dto';
+import * as ExcelJS from 'exceljs';
+import { Document, Paragraph, TextRun, Packer, AlignmentType } from 'docx';
+import { UnitsService } from '../units/units.service';
 
 interface RequestUser {
   id: string;
@@ -29,10 +38,13 @@ export class DutyPeriodsService {
     private readonly dutyReportRepo: Repository<DutyReport>,
     @InjectRepository(DutyAssignment)
     private readonly dutyAssignmentRepo: Repository<DutyAssignment>,
+    @InjectRepository(UnitDutySchedule)
+    private readonly unitDutyScheduleRepo: Repository<UnitDutySchedule>,
     @InjectRepository(Unit)
     private readonly unitRepo: Repository<Unit>,
     @InjectRepository(Soldier)
     private readonly soldierRepo: Repository<Soldier>,
+    private readonly unitsService: UnitsService,
   ) {}
 
   private isAdminUser(user: RequestUser) {
@@ -122,8 +134,8 @@ export class DutyPeriodsService {
 
     // Load all units
     const units = await this.unitRepo.find({
-      where: scopedUnitId ? { id: scopedUnitId } : undefined,
-      order: { level: 'ASC', code: 'ASC' },
+      where: scopedUnitId ? { id: scopedUnitId } : { level: 2 },
+      order: { code: 'ASC' },
       relations: ['unitType'],
     });
 
@@ -197,6 +209,8 @@ export class DutyPeriodsService {
         status: DutyReportStatus.SUBMITTED,
         submittedAt: new Date(),
         notes: dto.notes,
+        currentApprovingUnitId: dto.unitId,
+        approvalHistory: [],
       });
     } else {
       report = this.dutyReportRepo.create({
@@ -204,6 +218,8 @@ export class DutyPeriodsService {
         dutyPercentage,
         status: DutyReportStatus.SUBMITTED,
         submittedAt: new Date(),
+        currentApprovingUnitId: dto.unitId,
+        approvalHistory: [],
       });
     }
     return this.dutyReportRepo.save(report);
@@ -241,6 +257,8 @@ export class DutyPeriodsService {
       dutyPercentage,
       status: DutyReportStatus.SUBMITTED,
       submittedAt: new Date(),
+      currentApprovingUnitId: report.unitId,
+      approvalHistory: [],
     });
     return this.dutyReportRepo.save(report);
   }
@@ -252,16 +270,50 @@ export class DutyPeriodsService {
     return { message: 'Đã xóa báo cáo' };
   }
 
-  async approveReport(id: string, approverId: string) {
+  async approveReport(id: string, approverId: string, notes?: string) {
     const report = await this.dutyReportRepo.findOne({ where: { id } });
     if (!report) throw new NotFoundException('Không tìm thấy báo cáo');
-    if (report.status !== DutyReportStatus.SUBMITTED) {
-      throw new BadRequestException('Chỉ có thể phê duyệt báo cáo đã nộp');
+    if (report.status === DutyReportStatus.APPROVED) {
+      throw new BadRequestException('Báo cáo đã hoàn tất phê duyệt');
     }
-    report.status = DutyReportStatus.APPROVED;
-    report.approvedAt = new Date();
-    report.approvedBy = approverId;
+    
+    const currentUnitId = report.currentApprovingUnitId;
+    if (!currentUnitId) {
+      throw new BadRequestException('Báo cáo đã thoả mãn điều kiện duyệt');
+    }
+
+    const currentUnit = await this.unitRepo.findOne({ where: { id: currentUnitId } });
+    const history = report.approvalHistory || [];
+    history.push({
+      unitId: currentUnitId,
+      unitName: currentUnit?.name || '',
+      approvedBy: approverId,
+      approvedAt: new Date().toISOString(),
+      notes: notes || '',
+      action: 'APPROVED'
+    });
+
+    let nextStatus = DutyReportStatus.SUBMITTED;
+    let nextApprovingUnitId = currentUnit?.parentId || null;
+
+    if (!nextApprovingUnitId) {
+      nextStatus = DutyReportStatus.APPROVED;
+      report.approvedAt = new Date();
+      report.approvedBy = approverId;
+    }
+
+    report.status = nextStatus;
+    report.currentApprovingUnitId = nextApprovingUnitId;
+    report.approvalHistory = history;
+
     return this.dutyReportRepo.save(report);
+  }
+
+  async findOneReport(id: string) {
+    return this.dutyReportRepo.findOne({
+      where: { id },
+      relations: ['unit', 'unit.unitType', 'dutyPeriod'],
+    });
   }
 
   async getSummary(dutyPeriodId: string, user: RequestUser) {
@@ -285,13 +337,21 @@ export class DutyPeriodsService {
       };
     }
 
-    const totalUnits = await this.unitRepo.count();
-    const submitted = await this.dutyReportRepo.count({
-      where: { dutyPeriodId, status: DutyReportStatus.SUBMITTED },
-    });
-    const approved = await this.dutyReportRepo.count({
-      where: { dutyPeriodId, status: DutyReportStatus.APPROVED },
-    });
+    const totalUnits = await this.unitRepo.count({ where: { level: 2 } });
+    const submitted = await this.dutyReportRepo.createQueryBuilder('report')
+      .innerJoin('report.unit', 'unit')
+      .where('report.dutyPeriodId = :dutyPeriodId', { dutyPeriodId })
+      .andWhere('unit.level = 2')
+      .andWhere('report.status = :status', { status: DutyReportStatus.SUBMITTED })
+      .getCount();
+    
+    const approved = await this.dutyReportRepo.createQueryBuilder('report')
+      .innerJoin('report.unit', 'unit')
+      .where('report.dutyPeriodId = :dutyPeriodId', { dutyPeriodId })
+      .andWhere('unit.level = 2')
+      .andWhere('report.status = :status', { status: DutyReportStatus.APPROVED })
+      .getCount();
+
     return {
       period,
       totalUnits,
@@ -300,6 +360,59 @@ export class DutyPeriodsService {
       pending: totalUnits - submitted - approved,
       submittedRate: totalUnits > 0 ? Math.round(((submitted + approved) / totalUnits) * 100) : 0,
     };
+  }
+
+  // ─────── Export Duty Report ────────────────────────────────────────────────
+  async exportReportWord(id: string) {
+    const report = await this.dutyReportRepo.findOne({
+      where: { id },
+      relations: ['unit', 'dutyPeriod'],
+    });
+    if (!report) throw new NotFoundException('Không tìm thấy báo cáo');
+
+    const doc = new Document({
+      sections: [{
+        properties: {},
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [new TextRun({ text: 'BÁO CÁO QUÂN SỐ TRỰC', bold: true, size: 32 })],
+          }),
+          new Paragraph({ text: '' }),
+          new Paragraph({ text: `Đơn vị: ${report.unit?.name || ''}` }),
+          new Paragraph({ text: `Đợt trực: ${report.dutyPeriod?.name || ''}` }),
+          new Paragraph({ text: `Quân số trực: ${report.reportedStrength}/${report.totalStrength} (${report.dutyPercentage}%)` }),
+          new Paragraph({ text: `Trạng thái: ${report.status}` }),
+          new Paragraph({ text: `Ghi chú: ${report.notes || ''}` }),
+        ],
+      }],
+    });
+    return await Packer.toBuffer(doc);
+  }
+
+  async exportReportExcel(id: string) {
+    const report = await this.dutyReportRepo.findOne({
+      where: { id },
+      relations: ['unit', 'dutyPeriod'],
+    });
+    if (!report) throw new NotFoundException('Không tìm thấy báo cáo');
+
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Bao Cao Truc');
+    
+    sheet.columns = [
+      { header: 'Trường', key: 'field', width: 30 },
+      { header: 'Giá trị', key: 'value', width: 50 },
+    ];
+    
+    sheet.addRow({ field: 'Đơn vị', value: report.unit?.name || '' });
+    sheet.addRow({ field: 'Đợt trực', value: report.dutyPeriod?.name || '' });
+    sheet.addRow({ field: 'Quân số trực', value: `${report.reportedStrength}/${report.totalStrength}` });
+    sheet.addRow({ field: 'Tỷ lệ', value: `${report.dutyPercentage}%` });
+    sheet.addRow({ field: 'Trạng thái', value: report.status });
+    
+    const uint8Array = await workbook.xlsx.writeBuffer();
+    return Buffer.from(uint8Array);
   }
 
   // ──── DutyAssignment ─────────────────────────────────────────────────────────
@@ -318,17 +431,20 @@ export class DutyPeriodsService {
     const unit = await this.unitRepo.findOne({ where: { id: unitId } });
     if (!unit) throw new NotFoundException('Không tìm thấy đơn vị');
 
-    const soldiers = await this.soldierRepo.find({
-      where: { unitId },
-      relations: ['rank'],
-      order: { fullName: 'ASC' },
-    });
+    const unitIds = await this.unitsService.getAccessibleUnitIds(unitId);
 
-    // Fetch existing assignments for this unit+period to enrich response
-    const assignments = await this.dutyAssignmentRepo.find({
-      where: { dutyPeriodId, unitId },
-      select: ['soldierId', 'date'],
-    });
+    const soldiers = await this.soldierRepo.createQueryBuilder('soldier')
+      .leftJoinAndSelect('soldier.rank', 'rank')
+      .where('soldier.unitId IN (:...unitIds)', { unitIds })
+      .orderBy('soldier.fullName', 'ASC')
+      .getMany();
+
+    // Fetch existing assignments for these unitIds+period to enrich response
+    const assignments = await this.dutyAssignmentRepo.createQueryBuilder('assignment')
+      .where('assignment.dutyPeriodId = :dutyPeriodId', { dutyPeriodId })
+      .andWhere('assignment.unitId IN (:...unitIds)', { unitIds })
+      .select(['assignment.soldierId', 'assignment.date'])
+      .getMany();
 
     // Count duty days per soldier
     const dutyDaysMap = new Map<string, number>();
@@ -449,5 +565,229 @@ export class DutyPeriodsService {
 
     await this.dutyAssignmentRepo.delete(id);
     return { message: 'Đã xóa phân công trực' };
+  }
+
+  // ──── UnitDutySchedule (ADMIN-level) ────────────────────────────────────────
+
+  /**
+   * Lấy lịch phân công đơn vị theo ngày trong đợt trực.
+   * Admin xem toàn bộ, USER chỉ xem lịch của đơn vị mình.
+   */
+  async getUnitDutySchedules(dutyPeriodId: string, user: RequestUser) {
+    const period = await this.dutyPeriodRepo.findOne({ where: { id: dutyPeriodId } });
+    if (!period) throw new NotFoundException('Không tìm thấy đợt trực');
+
+    const where: any = { dutyPeriodId };
+    if (!this.isAdminUser(user)) {
+      const userUnitId = this.ensureUserUnit(user);
+      where.unitId = userUnitId;
+    }
+
+    return this.unitDutyScheduleRepo.find({
+      where,
+      relations: ['unit', 'unit.unitType', 'commander', 'commander.rank'],
+      order: { date: 'ASC', createdAt: 'ASC' },
+    });
+  }
+
+  /**
+   * ADMIN/SUPER_ADMIN tạo lịch phân công: đơn vị nào trực ngày nào.
+   */
+  async createUnitDutySchedule(dutyPeriodId: string, dto: CreateUnitDutyScheduleDto, user: RequestUser) {
+    const isAdmin = this.isAdminUser(user);
+    const userUnitId = isAdmin ? undefined : this.ensureUserUnit(user);
+
+    if (!isAdmin && dto.unitId !== userUnitId) {
+      throw new ForbiddenException('Bạn chỉ được phân công cho đơn vị của mình');
+    }
+    if (!isAdmin && dto.dutyPercentage !== undefined) {
+      throw new ForbiddenException('Chỉ ADMIN mới được quy định % trực');
+    }
+
+    const period = await this.dutyPeriodRepo.findOne({ where: { id: dutyPeriodId } });
+    if (!period) throw new NotFoundException('Không tìm thấy đợt trực');
+
+    const unit = await this.unitRepo.findOne({ where: { id: dto.unitId } });
+    if (!unit) throw new NotFoundException('Không tìm thấy đơn vị');
+
+    const assignDate = new Date(dto.date);
+    const start = new Date(period.startDate);
+    const end = new Date(period.endDate);
+    if (assignDate < start || assignDate > end) {
+      throw new BadRequestException('Ngày trực không nằm trong khoảng thời gian của đợt trực');
+    }
+
+    // Kiểm tra đơn vị đã được phân công ngày đó chưa
+    const existing = await this.unitDutyScheduleRepo.findOne({
+      where: { dutyPeriodId, unitId: dto.unitId, date: assignDate as any },
+    });
+    if (existing) {
+      throw new BadRequestException('Đơn vị này đã được phân công trực ngày đó rồi');
+    }
+
+    const schedule = this.unitDutyScheduleRepo.create({
+      dutyPeriodId,
+      unitId: dto.unitId,
+      date: assignDate,
+      dutyPercentage: dto.dutyPercentage ?? null,
+      commanderName: dto.commanderName ?? null,
+      commanderId: dto.commanderId ?? null,
+      notes: dto.notes ?? null,
+    });
+    return this.unitDutyScheduleRepo.save(schedule);
+  }
+
+  /**
+   * ADMIN/SUPER_ADMIN cập nhật lịch đơn vị trực (% quân số, người chỉ huy, ghi chú).
+   */
+  async updateUnitDutySchedule(id: string, dto: UpdateUnitDutyScheduleDto, user: RequestUser) {
+    const schedule = await this.unitDutyScheduleRepo.findOne({ where: { id } });
+    if (!schedule) throw new NotFoundException('Không tìm thấy lịch phân công đơn vị');
+
+    const isAdmin = this.isAdminUser(user);
+    const userUnitId = isAdmin ? undefined : this.ensureUserUnit(user);
+
+    if (!isAdmin && schedule.unitId !== userUnitId) {
+      throw new ForbiddenException('Bạn chỉ được chỉnh sửa lịch của đơn vị mình');
+    }
+    if (!isAdmin && dto.dutyPercentage !== undefined) {
+      throw new ForbiddenException('Chỉ ADMIN mới được thay đổi % trực');
+    }
+
+    Object.assign(schedule, {
+      ...(dto.dutyPercentage !== undefined && { dutyPercentage: dto.dutyPercentage }),
+      ...(dto.commanderName !== undefined && { commanderName: dto.commanderName }),
+      ...(dto.commanderId !== undefined && { commanderId: dto.commanderId }),
+      ...(dto.notes !== undefined && { notes: dto.notes }),
+    });
+    return this.unitDutyScheduleRepo.save(schedule);
+  }
+
+  /**
+   * ADMIN/SUPER_ADMIN xóa lịch phân công đơn vị.
+   */
+  async deleteUnitDutySchedule(id: string, user: RequestUser) {
+    if (!this.isAdminUser(user)) {
+      throw new ForbiddenException('Chỉ ADMIN/SUPER_ADMIN mới được xóa lịch trực đơn vị');
+    }
+
+    const schedule = await this.unitDutyScheduleRepo.findOne({ where: { id } });
+    if (!schedule) throw new NotFoundException('Không tìm thấy lịch phân công đơn vị');
+
+    await this.unitDutyScheduleRepo.delete(id);
+    return { message: 'Đã xóa lịch phân công đơn vị' };
+  }
+
+  async saveBatchUnitDutySchedules(
+    dutyPeriodId: string,
+    dto: BatchUnitDutyScheduleDto,
+    user: RequestUser,
+  ) {
+    if (!this.isAdminUser(user)) {
+      throw new ForbiddenException('Chỉ ADMIN/SUPER_ADMIN mới được phân công lịch trực cho đơn vị');
+    }
+
+    const period = await this.dutyPeriodRepo.findOne({ where: { id: dutyPeriodId } });
+    if (!period) throw new NotFoundException('Không tìm thấy đợt trực');
+
+    const assignDate = new Date(dto.date);
+    const start = new Date(period.startDate);
+    const end = new Date(period.endDate);
+    if (assignDate < start || assignDate > end) {
+      throw new BadRequestException('Ngày trực không nằm trong khoảng thời gian của đợt trực');
+    }
+
+    // Get existing schedules for this date
+    const existingSchedules = await this.unitDutyScheduleRepo.find({
+      where: { dutyPeriodId, date: assignDate as any },
+    });
+    const existingMap = new Map(existingSchedules.map((s) => [s.unitId, s]));
+
+    const results: UnitDutySchedule[] = [];
+    for (const item of dto.items) {
+      const hasWork =
+        (item.dutyPercentage !== undefined && item.dutyPercentage !== null && item.dutyPercentage > 0) ||
+        (item.commanderName && item.commanderName.trim() !== '');
+
+      const existing = existingMap.get(item.unitId);
+
+      if (hasWork) {
+        if (existing) {
+          // Update
+          Object.assign(existing, {
+            dutyPercentage: item.dutyPercentage ?? null,
+            commanderName: item.commanderName ?? null,
+            commanderId: item.commanderId ?? null,
+            notes: item.notes ?? null,
+          });
+          results.push(await this.unitDutyScheduleRepo.save(existing));
+        } else {
+          // Create
+          const schedule = this.unitDutyScheduleRepo.create({
+            dutyPeriodId,
+            unitId: item.unitId,
+            date: assignDate,
+            dutyPercentage: item.dutyPercentage ?? null,
+            commanderName: item.commanderName ?? null,
+            commanderId: item.commanderId ?? null,
+            notes: item.notes ?? null,
+          });
+          results.push(await this.unitDutyScheduleRepo.save(schedule));
+        }
+      } else {
+        // If no work and exists, delete it
+        if (existing) {
+          await this.unitDutyScheduleRepo.delete(existing.id);
+        }
+      }
+    }
+
+    return { message: 'Đã cập nhật lịch trực đơn vị theo lô', count: results.length };
+  }
+
+  async saveGeneralUnitDutySchedules(
+    dutyPeriodId: string,
+    dto: GeneralUnitDutyScheduleDto,
+    user: RequestUser,
+  ) {
+    if (!this.isAdminUser(user)) {
+      throw new ForbiddenException('Chỉ ADMIN/SUPER_ADMIN mới được phân công lịch trực cho đơn vị');
+    }
+
+    const period = await this.dutyPeriodRepo.findOne({ where: { id: dutyPeriodId } });
+    if (!period) throw new NotFoundException('Không tìm thấy đợt trực');
+
+    // Get existing general schedules (date is null)
+    const existingSchedules = await this.unitDutyScheduleRepo.find({
+      where: { dutyPeriodId, date: null as any },
+    });
+    const existingMap = new Map(existingSchedules.map((s) => [s.unitId, s]));
+
+    const results: UnitDutySchedule[] = [];
+    for (const item of dto.items) {
+      const hasValue = item.dutyPercentage !== undefined && item.dutyPercentage !== null;
+      const existing = existingMap.get(item.unitId);
+
+      if (hasValue) {
+        if (existing) {
+          existing.dutyPercentage = item.dutyPercentage ?? null;
+          existing.notes = item.notes ?? null;
+          results.push(await this.unitDutyScheduleRepo.save(existing));
+        } else {
+          const schedule = this.unitDutyScheduleRepo.create({
+            dutyPeriodId,
+            unitId: item.unitId,
+            date: null,
+            dutyPercentage: item.dutyPercentage ?? null,
+            notes: item.notes ?? null,
+          });
+          results.push(await this.unitDutyScheduleRepo.save(schedule));
+        }
+      } else if (existing) {
+        await this.unitDutyScheduleRepo.delete(existing.id);
+      }
+    }
+
+    return { message: 'Đã cập nhật % trực chung cho các đơn vị', count: results.length };
   }
 }

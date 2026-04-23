@@ -6,8 +6,10 @@ import { Rank } from 'src/entity/rank.entity';
 import { SoldiersController } from './soldiers.controller';
 import { SoldiersService } from './soldiers.service';
 
+import { UnitsModule } from '../units/units.module';
+
 @Module({
-  imports: [TypeOrmModule.forFeature([Soldier, Unit, Rank])],
+  imports: [TypeOrmModule.forFeature([Soldier, Unit, Rank]), UnitsModule],
   controllers: [SoldiersController],
   providers: [SoldiersService],
 })

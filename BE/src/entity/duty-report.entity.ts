@@ -62,6 +62,13 @@ export class DutyReport {
   @Column({ type: 'text', nullable: true })
   notes?: string;
 
+  // Các trường cho phê duyệt đa cấp
+  @Column({ type: 'varchar', nullable: true })
+  currentApprovingUnitId?: string | null;
+
+  @Column({ type: 'json', nullable: true })
+  approvalHistory?: any;
+
   @CreateDateColumn()
   createdAt: Date;
 

@@ -225,6 +225,16 @@ export interface LeaveBalance {
   updatedAt: string;
 }
 
+// ─── Approval History ────────────────────────────────────────────────────────
+export interface ApprovalHistoryItem {
+  unitId: string;
+  unitName: string;
+  approvedBy: string;
+  approvedAt: string;
+  notes: string;
+  action: 'APPROVED' | 'REJECTED';
+}
+
 // ─── LeaveRequest ──────────────────────────────────────────────────────────────
 export type LeaveRequestStatus =
   | 'DRAFT'
@@ -257,6 +267,8 @@ export interface LeaveRequest {
   user?: User;
   soldier?: Soldier;
   leaveType?: LeaveType;
+  currentApprovingUnitId?: string | null;
+  approvalHistory?: ApprovalHistoryItem[];
   createdAt: string;
   updatedAt: string;
 }
@@ -290,6 +302,8 @@ export interface DutyReport {
   approvedAt?: string | null;
   approvedBy?: string | null;
   notes?: string | null;
+  currentApprovingUnitId?: string | null;
+  approvalHistory?: ApprovalHistoryItem[];
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -312,6 +326,25 @@ export interface DutyAssignment {
   soldierId: string;
   soldier?: Soldier;
   date: string; // YYYY-MM-DD
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ─── UnitDutySchedule (ADMIN-level) ──────────────────────────────────────────
+/** Lịch phân công đơn vị trực theo ngày do ADMIN/SUPER_ADMIN tạo */
+export interface UnitDutySchedule {
+  id: string;
+  dutyPeriodId: string;
+  unitId: string;
+  unit?: Unit;
+  date: string; // YYYY-MM-DD
+  /** % quân số ADMIN yêu cầu; null = dùng % chung của đợt */
+  dutyPercentage?: number | null;
+  /** Tên chỉ huy/người phụ trách của đơn vị trong ngày trực */
+  commanderName?: string | null;
+  commanderId?: string | null;
+  commander?: Soldier | null;
   notes?: string | null;
   createdAt: string;
   updatedAt: string;

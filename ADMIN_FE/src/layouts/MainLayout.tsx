@@ -92,12 +92,12 @@ const MainLayout: React.FC = () => {
         {
           key: '/leaves/nghi-phep',
           icon: <ScheduleOutlined />,
-          label: 'Đăng ký nghỉ phép',
+          label: 'Quản lý nghỉ phép',
         },
         {
           key: '/leaves/tranh-thu',
           icon: <CalendarOutlined />,
-          label: 'Đăng ký tranh thủ tuần',
+          label: 'Quản lý tranh thủ tuần',
         },
         isAdmin && {
           key: '/leaves',

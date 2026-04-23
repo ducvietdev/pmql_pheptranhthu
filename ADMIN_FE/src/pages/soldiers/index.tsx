@@ -109,8 +109,19 @@ const SoldiersPage: React.FC = () => {
     {
       title: 'Khoảng cách',
       key: 'distanceToUnit',
-      render: (_: unknown, record: Soldier) =>
-        record.distanceToUnit != null ? `${record.distanceToUnit} km` : '—',
+      align: 'center' as const,
+      render: (_: unknown, record: Soldier) => {
+        if (record.distanceToUnit == null) return <span style={{ color: '#bfbfbf' }}>—</span>;
+        const d = record.distanceToUnit;
+        let color = 'green';
+        if (d > 500) color = 'purple';
+        else if (d > 100) color = 'geekblue';
+        return (
+          <Tag color={color} style={{ fontWeight: 600, fontSize: 13, borderRadius: 4 }}>
+            {d} km
+          </Tag>
+        );
+      },
     },
     {
       title: 'Đơn vị',
@@ -127,20 +138,31 @@ const SoldiersPage: React.FC = () => {
       title: 'Số năm công tác',
       dataIndex: 'yearsOfService',
       key: 'yearsOfService',
-      render: (value: number) => value ?? 0,
+      align: 'center' as const,
+      render: (value: number) => (
+        <Tag color="cyan" style={{ fontWeight: 600, fontSize: 13, borderRadius: 4 }}>
+          {value ?? 0} năm
+        </Tag>
+      ),
     },
     {
-      title: 'Ngày phép',
+      title: 'Quỹ ngày phép',
       key: 'leaveSummary',
       render: (_: unknown, record: Soldier) => {
         const totalDays = Number(record.totalLeaveDays ?? 0);
         const usedDays = Number(record.usedLeaveDays ?? 0);
         const remainingDays = totalDays - usedDays;
         return (
-          <Space direction="vertical" size={0}>
-            <span>Tổng: {totalDays}</span>
-            <span>Đã đi: {usedDays}</span>
-            <span>Còn lại: {remainingDays}</span>
+          <Space direction="vertical" size={2}>
+            <Tag color="blue" bordered={false} style={{ width: 90 }}>
+              <span style={{ color: '#8c8c8c' }}>Tổng:</span> <b style={{ float: 'right' }}>{totalDays}</b>
+            </Tag>
+            <Tag color="volcano" bordered={false} style={{ width: 90 }}>
+              <span style={{ color: '#8c8c8c' }}>Đã nghỉ:</span> <b style={{ float: 'right' }}>{usedDays}</b>
+            </Tag>
+            <Tag color={remainingDays > 0 ? "success" : "error"} bordered={false} style={{ width: 90 }}>
+              <span style={{ color: '#8c8c8c' }}>Còn:</span> <b style={{ float: 'right' }}>{remainingDays}</b>
+            </Tag>
           </Space>
         );
       },

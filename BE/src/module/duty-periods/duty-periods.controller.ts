@@ -9,7 +9,9 @@ import {
   Query,
   Request,
   UseGuards,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { JwtAuthGuard } from '../../auth/passport/jwt-auth.guard';
 import { Roles } from '../../decorator/roles.decorator';
 import { DutyPeriodsService } from './duty-periods.service';
@@ -19,6 +21,10 @@ import {
   CreateDutyReportDto,
   UpdateDutyReportDto,
   CreateDutyAssignmentDto,
+  CreateUnitDutyScheduleDto,
+  UpdateUnitDutyScheduleDto,
+  BatchUnitDutyScheduleDto,
+  GeneralUnitDutyScheduleDto,
 } from './dto/duty-period.dto';
 
 @UseGuards(JwtAuthGuard)
@@ -96,6 +102,28 @@ export class DutyPeriodsController {
     return this.service.deleteReport(reportId);
   }
 
+  @Get('reports/:reportId/export/word')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  async exportReportWord(@Param('reportId') reportId: string, @Res() res: Response) {
+    const buffer = await this.service.exportReportWord(reportId);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'Content-Disposition': `attachment; filename=BaoCaoTruc_${reportId}.docx`,
+    });
+    res.send(buffer);
+  }
+
+  @Get('reports/:reportId/export/excel')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  async exportReportExcel(@Param('reportId') reportId: string, @Res() res: Response) {
+    const buffer = await this.service.exportReportExcel(reportId);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename=BaoCaoTruc_${reportId}.xlsx`,
+    });
+    res.send(buffer);
+  }
+
   // ──── DutyAssignment Endpoints ─────────────────────────────────────────────
 
   @Get(':id/assignments')
@@ -120,5 +148,64 @@ export class DutyPeriodsController {
   @Roles('USER')
   deleteAssignment(@Param('assignmentId') assignmentId: string, @Request() req: any) {
     return this.service.deleteAssignment(assignmentId, req.user);
+  }
+
+  // ──── UnitDutySchedule Endpoints (ADMIN-level) ──────────────────────────────
+
+  /** Lấy lịch đơn vị trực theo ngày — tất cả roles xem được */
+  @Get(':id/unit-schedules')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  getUnitSchedules(@Param('id') id: string, @Request() req: any) {
+    return this.service.getUnitDutySchedules(id, req.user);
+  }
+
+  @Post(':id/unit-schedules')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  createUnitSchedule(
+    @Param('id') id: string,
+    @Body() dto: CreateUnitDutyScheduleDto,
+    @Request() req: any,
+  ) {
+    return this.service.createUnitDutySchedule(id, dto, req.user);
+  }
+
+  /** ADMIN/SUPER_ADMIN tạo lịch đơn vị trực theo lô */
+  @Post(':id/unit-schedules/batch')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  batchUnitSchedule(
+    @Param('id') id: string,
+    @Body() dto: BatchUnitDutyScheduleDto,
+    @Request() req: any,
+  ) {
+    return this.service.saveBatchUnitDutySchedules(id, dto, req.user);
+  }
+
+  /** ADMIN/SUPER_ADMIN thiết lập % trực chung cho các đơn vị */
+  @Post(':id/unit-schedules/general')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  generalUnitSchedule(
+    @Param('id') id: string,
+    @Body() dto: GeneralUnitDutyScheduleDto,
+    @Request() req: any,
+  ) {
+    return this.service.saveGeneralUnitDutySchedules(id, dto, req.user);
+  }
+
+  /** ADMIN/SUPER_ADMIN cập nhật lịch đơn vị trực */
+  @Put('unit-schedules/:scheduleId')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  updateUnitSchedule(
+    @Param('scheduleId') scheduleId: string,
+    @Body() dto: UpdateUnitDutyScheduleDto,
+    @Request() req: any,
+  ) {
+    return this.service.updateUnitDutySchedule(scheduleId, dto, req.user);
+  }
+
+  /** ADMIN/SUPER_ADMIN xóa lịch đơn vị trực */
+  @Delete('unit-schedules/:scheduleId')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  deleteUnitSchedule(@Param('scheduleId') scheduleId: string, @Request() req: any) {
+    return this.service.deleteUnitDutySchedule(scheduleId, req.user);
   }
 }

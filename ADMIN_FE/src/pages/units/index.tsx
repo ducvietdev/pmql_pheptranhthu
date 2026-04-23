@@ -11,11 +11,14 @@ import {
   Row,
   Space,
   Select,
+  Tabs,
   Tag,
   Tree,
   Typography,
 } from 'antd';
 import type { DataNode } from 'antd/es/tree';
+import { Tree as OrgTree, TreeNode } from 'react-organizational-chart';
+import styled from 'styled-components';
 import {
   BankOutlined,
   DeleteOutlined,
@@ -45,6 +48,31 @@ interface UnitFormValues {
   unitTypeId?: string;
 }
 
+const LEVEL_COLORS: Record<number, { border: string; bg: string; text: string }> = {
+  1: { border: '#1677ff', bg: '#e6f4ff', text: '#1677ff' }, // Root (Trung đoàn)
+  2: { border: '#52c41a', bg: '#f6ffed', text: '#389e0d' }, // Level 2 (Tiểu đoàn)
+  3: { border: '#faad14', bg: '#fffbe6', text: '#d48806' }, // Level 3 (Đại đội)
+  4: { border: '#722ed1', bg: '#f9f0ff', text: '#531dab' }, // Level 4 (Trung đội)
+  5: { border: '#eb2f96', bg: '#fff0f6', text: '#c41d7f' }, // Level 5 (Tiểu đội)
+};
+
+const StyledNode = styled.div<{ $level: number }>`
+  padding: 8px 12px;
+  border-radius: 8px;
+  display: inline-block;
+  border: 2px solid ${(props) => (LEVEL_COLORS[props.$level] || { border: '#d9d9d9' }).border};
+  background-color: ${(props) => (LEVEL_COLORS[props.$level] || { bg: '#ffffff' }).bg};
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  min-width: 150px;
+  text-align: center;
+  transition: transform 0.2s, box-shadow 0.2s;
+
+  &:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+  }
+`;
+
 const UnitsPage: React.FC = () => {
   const { message } = App.useApp();
   const qc = useQueryClient();
@@ -65,12 +93,29 @@ const UnitsPage: React.FC = () => {
     queryFn: () => unitsApi.findTree(),
   });
 
+  const units: Unit[] = unitsRes?.data ?? [];
+
+  const targetLevel = React.useMemo(() => {
+    if (editUnit) return editUnit.level;
+    if (parentId) {
+      const find = (nodes: Unit[]): Unit | undefined => {
+        for (const n of nodes) {
+          if (n.id === parentId) return n;
+          const child = find((n as any).children || []);
+          if (child) return child;
+        }
+      };
+      const p = find(units);
+      return p ? p.level + 1 : 2;
+    }
+    return 1;
+  }, [editUnit, parentId, units]);
+
   const { data: usersRes } = useQuery({
     queryKey: ['users', 'unit-counts'],
     queryFn: () => usersApi.listAll({ page: 1, pageSize: 5000 }),
   });
 
-  const units: Unit[] = unitsRes?.data ?? [];
   const users: User[] = usersRes?.data?.data ?? [];
   const { data: unitTypesRes } = useQuery({
     queryKey: ['unit-types', 'units-page'],
@@ -162,8 +207,8 @@ const UnitsPage: React.FC = () => {
     const accountCount = userCountByUnit.get(unit.id) ?? 0;
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
-        <Tag color={unit.level === 0 ? 'blue' : unit.level === 1 ? 'green' : 'orange'}>
-          {unit.code}
+        <Tag color={unit.level === 1 ? 'blue' : unit.level === 2 ? 'green' : 'orange'}>
+          Cấp {unit.level} - {unit.code}
         </Tag>
         <strong>{unit.name}</strong>
         <Tag icon={<TeamOutlined />} color="default">{accountCount} tài khoản</Tag>
@@ -228,6 +273,29 @@ const UnitsPage: React.FC = () => {
 
   const treeData = React.useMemo(() => toTreeData(units), [units, toTreeData]);
 
+  const renderOrgTree = (node: Unit) => {
+    const accountCount = userCountByUnit.get(node.id) ?? 0;
+    const colors = LEVEL_COLORS[node.level] || { text: '#595959' };
+    return (
+      <TreeNode
+        key={node.id}
+        label={
+          <StyledNode $level={node.level}>
+            <div style={{ fontWeight: 700, fontSize: 15, color: colors.text }}>{node.name}</div>
+            <div style={{ fontSize: 12, color: '#555', marginTop: 2 }}>Cấp {node.level} - {node.code}</div>
+            <div style={{ fontSize: 12, marginTop: 4, fontWeight: 500, color: '#595959' }}>
+              <TeamOutlined /> {accountCount} tài khoản
+            </div>
+            {node.commander && <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>CH: {node.commander}</div>}
+          </StyledNode>
+        }
+      >
+        {(node as any).children?.map((child: Unit) => renderOrgTree(child))}
+      </TreeNode>
+    );
+  };
+
+
   return (
     <div>
       <Title level={4} style={{ marginBottom: 16 }}>
@@ -253,11 +321,52 @@ const UnitsPage: React.FC = () => {
           ) : null}
         </Row>
 
-        <Tree
-          treeData={treeData}
-          blockNode
-          defaultExpandAll
-          showLine={{ showLeafIcon: false }}
+        <Tabs
+          defaultActiveKey="tree"
+          items={[
+            {
+              key: 'tree',
+              label: 'Danh sách dạng cây',
+              children: (
+                <Tree
+                  treeData={treeData}
+                  blockNode
+                  defaultExpandAll
+                  showLine={{ showLeafIcon: false }}
+                />
+              ),
+            },
+            {
+              key: 'chart',
+              label: 'Sơ đồ tổ chức',
+              children: (
+                <div style={{ overflowX: 'auto', padding: '20px 0', textAlign: 'center' }}>
+                  {units.map((rootNode) => {
+                    const colors = LEVEL_COLORS[rootNode.level] || { text: '#595959' };
+                    return (
+                    <OrgTree
+                      key={rootNode.id}
+                      lineWidth="2px"
+                      lineColor="#1677ff"
+                      lineBorderRadius="4px"
+                      label={
+                        <StyledNode $level={rootNode.level} style={{ padding: '12px 24px' }}>
+                          <div style={{ fontWeight: 700, fontSize: 16, color: colors.text }}>{rootNode.name}</div>
+                          <div style={{ fontSize: 12, color: '#555', marginTop: 2 }}>Cấp {rootNode.level} - {rootNode.code}</div>
+                          <div style={{ fontSize: 13, marginTop: 4, fontWeight: 500, color: '#595959' }}>
+                            <TeamOutlined /> {userCountByUnit.get(rootNode.id) ?? 0} tài khoản
+                          </div>
+                          {rootNode.commander && <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>CH: {rootNode.commander}</div>}
+                        </StyledNode>
+                      }
+                    >
+                      {(rootNode as any).children?.map((child: Unit) => renderOrgTree(child))}
+                    </OrgTree>
+                  )})}
+                </div>
+              ),
+            },
+          ]}
         />
       </Card>
 
@@ -271,6 +380,12 @@ const UnitsPage: React.FC = () => {
         cancelText="Hủy"
       >
         <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
+          <Form.Item label="Cấp đơn vị">
+            <Tag color={targetLevel === 1 ? 'blue' : targetLevel === 2 ? 'green' : 'orange'} style={{ fontSize: 14, padding: '4px 12px' }}>
+              Cấp {targetLevel}
+            </Tag>
+          </Form.Item>
+
           <Form.Item
             name="name"
             label="Tên đơn vị"
