@@ -137,7 +137,7 @@ const AssignPermissionsModal: React.FC<Props> = ({
                   <div style={{ fontWeight: 600, marginBottom: 8, color: '#1677ff' }}>{groupName}</div>
                   <Row gutter={[8, 8]}>
                     {perms.map((permission) => (
-                      <Col span={12} key={permission.id}>
+                      <Col xs={24} sm={12} key={permission.id}>
                         <Checkbox value={permission.id}>
                           <span style={{ fontWeight: 500 }}>{permission.name}</span>
                           {permission.description && (

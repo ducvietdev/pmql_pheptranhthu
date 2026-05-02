@@ -1,0 +1,1 @@
+import{H as e}from"./index-BbIsaBxQ.js";const n={findAll:()=>e.get("/unit-types"),findOne:t=>e.get(`/unit-types/${t}`),create:t=>e.post("/unit-types",t),update:(t,p)=>e.put(`/unit-types/${t}`,p),delete:t=>e.delete(`/unit-types/${t}`)};export{n as u};

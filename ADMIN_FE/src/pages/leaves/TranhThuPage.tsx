@@ -17,6 +17,8 @@ import {
   Alert,
   Tooltip,
   Popconfirm,
+  Row,
+  Col,
 } from 'antd';
 import {
   CheckCircleOutlined,
@@ -27,11 +29,13 @@ import {
   FileExcelOutlined,
   DeleteOutlined,
   CloseCircleOutlined,
+  ArrowUpOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import './TranhThuPage.css';
 import * as XLSX from 'xlsx';
 import { leaveRequestsApi, type SoldierLeaveRequestItem } from '@/api/leaves.api';
 import { leaveTypesApi } from '@/api/leave-types.api';
@@ -266,6 +270,18 @@ const TranhThuPage: React.FC = () => {
     }
   };
 
+  const handleBatchForward = async (ids: string[]) => {
+    try {
+      await leaveRequestsApi.batchForward(ids);
+      message.success(`Đã chuyển tiếp ${ids.length} đơn lên cấp trên`);
+      setSelectedRowKeys([]);
+      setDetailVisible(false);
+      refresh();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Chuyển tiếp thất bại');
+    }
+  };
+
   const handleBatchReject = async (ids: string[], reason?: string) => {
     try {
       await leaveRequestsApi.batchReject(ids, reason);
@@ -468,7 +484,8 @@ const TranhThuPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: LeaveRequest) => {
-        const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
+        const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_PENDING';
+        const canForward = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_APPROVED';
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -501,6 +518,17 @@ const TranhThuPage: React.FC = () => {
                   />
                 </Tooltip>
               </>
+            )}
+            {canForward && (
+              <Tooltip title="Chuyển lên cấp trên">
+                <Button
+                  size="small"
+                  shape="circle"
+                  style={{ ...actionBtnStyle, borderColor: '#722ed1' }}
+                  icon={<ArrowUpOutlined style={{ fontSize: 16, color: '#722ed1' }} />}
+                  onClick={() => handleBatchForward([rec.id])}
+                />
+              </Tooltip>
             )}
             <Tooltip title="Xuất Word">
               <Button
@@ -546,79 +574,80 @@ const TranhThuPage: React.FC = () => {
   ];
 
   return (
-    <div>
+    <div className="tranh-thu-page">
       <Title level={4} style={{ marginBottom: 16 }}>
         Đăng ký tranh thủ tuần
       </Title>
 
-      <Card>
-        <Space wrap style={{ marginBottom: 16 }}>
-          <Select
-            placeholder="Chọn đơn vị"
-            style={{ width: 260 }}
-            showSearch
-            optionFilterProp="label"
-            allowClear
-            value={selectedUnit}
-            onChange={(v) => {
-              setSelectedUnit(v);
-              setSelectedSoldierIds([]);
-              setSoldierRows({});
-            }}
-          >
-            {units.map((u) => (
-              <Select.Option key={u.id} value={u.id} label={`${u.code} ${u.name}`}>
-                <Tag color="blue">{u.code}</Tag> {u.name}
-              </Select.Option>
-            ))}
-          </Select>
-
-          <Select
-            placeholder="Trạng thái"
-            style={{ width: 180 }}
-            allowClear
-            value={statusFilter}
-            onChange={(v) => setStatusFilter(v)}
-          >
-            {Object.entries(STATUS_LABEL).map(([val, label]) => (
-              <Select.Option key={val} value={val}>{label}</Select.Option>
-            ))}
-          </Select>
-
-          <DatePicker.RangePicker
-            placeholder={['Từ ngày', 'Đến ngày']}
-            style={{ width: 280 }}
-            value={dateRange}
-            onChange={(dates) => setDateRange(dates as any)}
-          />
-
-          {isAdmin && (
-            <Space>
-              <Button onClick={handleExportExcel}>Xuất Excel tổng hợp</Button>
-              {selectedRowKeys.length > 0 && (
-                <>
-                  <Button 
-                    type="primary" 
-                    icon={<CheckCircleOutlined />}
-                    onClick={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}
-                  >
-                    Duyệt nhanh ({selectedRowKeys.length})
-                  </Button>
-                  <Button 
-                    danger 
-                    icon={<CloseCircleOutlined />}
-                    onClick={() => {
-                      setBatchRejectIds(selectedRowKeys.map(k => k.toString()));
-                      setRejectReason('');
-                    }}
-                  >
-                    Từ chối ({selectedRowKeys.length})
-                  </Button>
-                </>
-              )}
-            </Space>
-          )}
-        </Space>
+      <Card className="tranh-thu-card">
+        <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
+          <Col xs={24} sm={12} md={8} lg={6}>
+            <Select
+              placeholder="Chọn đơn vị"
+              style={{ width: '100%' }}
+              showSearch
+              optionFilterProp="label"
+              allowClear
+              value={selectedUnit}
+              onChange={(v) => {
+                setSelectedUnit(v);
+                setSelectedSoldierIds([]);
+                setSoldierRows({});
+              }}
+            >
+              {units.map((u) => (
+                <Select.Option key={u.id} value={u.id} label={`${u.code} ${u.name}`}>
+                  <Tag color="blue">{u.code}</Tag> {u.name}
+                </Select.Option>
+              ))}
+            </Select>
+          </Col>
+          <Col xs={24} sm={12} md={8} lg={6}>
+            <Select
+              placeholder="Trạng thái"
+              style={{ width: '100%' }}
+              allowClear
+              value={statusFilter}
+              onChange={(v) => setStatusFilter(v)}
+            >
+              {Object.entries(STATUS_LABEL).map(([val, label]) => (
+                <Select.Option key={val} value={val}>{label}</Select.Option>
+              ))}
+            </Select>
+          </Col>
+          <Col xs={24} sm={24} md={8} lg={6}>
+            <DatePicker.RangePicker
+              placeholder={['Từ ngày', 'Đến ngày']}
+              style={{ width: '100%' }}
+              value={dateRange}
+              onChange={(dates) => setDateRange(dates as any)}
+            />
+          </Col>
+          <Col xs={24} sm={24} md={24} lg={6}>
+            {isAdmin && (
+              <Space className="action-space">
+                <Button onClick={handleExportExcel}>Xuất Excel tổng hợp</Button>
+                {selectedRowKeys.length > 0 && (
+                  <>
+                    <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}>
+                      Duyệt nhanh ({selectedRowKeys.length})
+                    </Button>
+                    <Button 
+                      style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }}
+                      icon={<ArrowUpOutlined />}
+                      onClick={() => handleBatchForward(selectedRowKeys.map(k => k.toString()))}
+                    >
+                      Chuyển lên cấp trên ({selectedRowKeys.length})
+                    </Button>
+                    <Button danger icon={<CloseCircleOutlined />} onClick={() => { setBatchRejectIds(selectedRowKeys.map(k => k.toString())); setRejectReason(''); }}>
+                      Từ chối ({selectedRowKeys.length})
+                    </Button>
+                  </>
+                )}
+              </Space>
+            )}
+          </Col>
+        </Row>
 
         {(isAdmin || selectedUnit) && (
           <>
@@ -664,8 +693,9 @@ const TranhThuPage: React.FC = () => {
                     selectedRowKeys: selectedSoldierIds,
                     onChange: (keys) => handleSoldierSelect(keys as string[]),
                   }}
-                  scroll={{ x: 1000 }}
+                  scroll={{ x: 'max-content' }}
                   style={{ marginBottom: 16 }}
+                  className="responsive-table"
                 />
               </>
             )}
@@ -681,7 +711,8 @@ const TranhThuPage: React.FC = () => {
               columns={requestColumns}
               loading={isLoadingLeaves}
               pagination={{ pageSize: 10 }}
-              scroll={{ x: 800 }}
+              scroll={{ x: 'max-content' }}
+              className="responsive-table"
               rowSelection={isAdmin ? {
                 selectedRowKeys,
                 onChange: (keys) => setSelectedRowKeys(keys),
@@ -743,11 +774,19 @@ const TranhThuPage: React.FC = () => {
             </Card>
 
             {(() => {
-              const canApproveDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(selectedRequest.status);
-              return canApproveDetail && (
+              const canApproveDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_PENDING';
+              const canForwardDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_APPROVED';
+              return (
               <Space>
-                <Button type="primary" onClick={() => handleApprove(selectedRequest.id)}>Phê duyệt</Button>
-                <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
+                {canApproveDetail && (
+                  <>
+                    <Button type="primary" onClick={() => handleApprove(selectedRequest.id)}>Phê duyệt</Button>
+                    <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
+                  </>
+                )}
+                {canForwardDetail && (
+                  <Button style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }} onClick={() => handleBatchForward([selectedRequest.id])}>Chuyển lên cấp trên</Button>
+                )}
               </Space>
               );
             })()}

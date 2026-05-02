@@ -3,12 +3,14 @@ import {
   App,
   Button,
   Card,
+  DatePicker,
   Form,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
   Progress,
+  Select,
   Space,
   Statistic,
   Table,
@@ -32,13 +34,15 @@ import {
   EyeOutlined,
   FileWordOutlined,
   FileExcelOutlined,
+  UserAddOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { dutyPeriodsApi, type SubmitDutyReportPayload } from '@/api/duty-periods.api';
+import { soldiersApi } from '@/api/soldiers.api';
 import { useAuthStore } from '@/stores/auth.store';
-import type { DutyPeriod, DutyPeriodStatus, DutyReport } from '@/types';
+import type { DutyAssignment, DutyPeriod, DutyPeriodStatus, DutyReport, Soldier } from '@/types';
 
 const { Title, Text } = Typography;
 const actionBtnStyle: React.CSSProperties = {
@@ -91,6 +95,13 @@ const DutyReportsPage: React.FC = () => {
   const [detailVisible, setDetailVisible] = useState(false);
   const [selectedReport, setSelectedReport] = useState<DutyReport | null>(null);
 
+  // Admin: phân công quân nhân theo ngày
+  const [adminAssignModal, setAdminAssignModal] = useState(false);
+  const [adminAssignForm] = Form.useForm();
+  const [adminAssignLoading, setAdminAssignLoading] = useState(false);
+  const selectedAdminUnitId: string | undefined = Form.useWatch('unitId', adminAssignForm);
+  const selectedAdminDate: any = Form.useWatch('date', adminAssignForm);
+
   const { data: periodData } = useQuery({
     queryKey: ['duty-period', dutyPeriodId],
     queryFn: () => dutyPeriodsApi.findOne(dutyPeriodId!),
@@ -109,9 +120,81 @@ const DutyReportsPage: React.FC = () => {
     enabled: !!dutyPeriodId,
   });
 
+  const { data: soldiersData } = useQuery({
+    queryKey: ['duty-soldiers', dutyPeriodId, userUnitId],
+    queryFn: () => dutyPeriodsApi.getSoldiersForUnit(dutyPeriodId!, userUnitId!),
+    enabled: !!dutyPeriodId && !!userUnitId && !isAdmin,
+  });
+  const soldierCount = soldiersData?.data?.length ?? 0;
+
   const period: DutyPeriod | undefined = periodData?.data;
   const summary = summaryData?.data;
   const allReports: DutyReport[] = reportsData?.data ?? [];
+
+  // Load all soldiers (for admin assignment)
+  const { data: allSoldiersData } = useQuery({
+    queryKey: ['all-soldiers', selectedAdminUnitId],
+    queryFn: () => soldiersApi.list({ unitId: selectedAdminUnitId, pageSize: 500 }),
+    enabled: adminAssignModal,
+  });
+  const allSoldiers: Soldier[] = allSoldiersData?.data?.data ?? [];
+
+  // Load units from reports (to populate unit dropdown)
+  const allUnits = allReports.map(r => r.unit).filter(Boolean);
+
+  // Existing assignments for selected date (admin view)
+  const { data: existingAssignData } = useQuery({
+    queryKey: ['admin-duty-assignments', dutyPeriodId, selectedAdminDate?.format?.('YYYY-MM-DD'), selectedAdminUnitId],
+    queryFn: () => dutyPeriodsApi.getAssignments(dutyPeriodId!, selectedAdminUnitId),
+    enabled: adminAssignModal && !!dutyPeriodId && !!selectedAdminDate,
+  });
+  const existingAssignments: DutyAssignment[] = existingAssignData?.data ?? [];
+
+  const openAdminAssign = (unitId?: string) => {
+    adminAssignForm.resetFields();
+    if (unitId) {
+      adminAssignForm.setFieldsValue({ unitId });
+    }
+    setAdminAssignModal(true);
+  };
+
+  const handleSaveAdminAssign = async () => {
+    try {
+      const values = await adminAssignForm.validateFields();
+      const date: string = values.date.format('YYYY-MM-DD');
+      const soldierIds: string[] = values.soldierIds ?? [];
+      const unitId: string = values.unitId;
+
+      const currentForDate = existingAssignments.filter(
+        a => a.date?.startsWith(date) || a.date === date
+      );
+      const currentIds = currentForDate.map(a => a.soldierId);
+
+      const toAdd = soldierIds.filter(id => !currentIds.includes(id));
+      const toRemove = currentForDate.filter(a => !soldierIds.includes(a.soldierId));
+
+      setAdminAssignLoading(true);
+      await Promise.all([
+        ...toAdd.map(sid =>
+          dutyPeriodsApi.createAssignment(dutyPeriodId!, {
+            unitId,
+            soldierId: sid,
+            date,
+            notes: values.notes || undefined,
+          })
+        ),
+        ...toRemove.map(a => dutyPeriodsApi.deleteAssignment(a.id)),
+      ]);
+
+      message.success(`Đã cập nhật phân công ngày ${values.date.format('DD/MM/YYYY')}`);
+      setAdminAssignModal(false);
+      qc.invalidateQueries({ queryKey: ['duty-assignments', dutyPeriodId] });
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Lưu phân công thất bại');
+    } finally {
+      setAdminAssignLoading(false);
+    }
+  };
 
   const scopedReports = isAdmin
     ? allReports
@@ -131,7 +214,7 @@ const DutyReportsPage: React.FC = () => {
     setReportModal({ open: true, report });
     form.setFieldsValue({
       reportedStrength: report.reportedStrength || undefined,
-      totalStrength: report.totalStrength || undefined,
+      totalStrength: report.totalStrength || soldierCount || undefined,
       notes: report.notes ?? '',
     });
   };
@@ -370,12 +453,12 @@ const DutyReportsPage: React.FC = () => {
 
       {summary && (
         <Row gutter={16} style={{ marginBottom: 16 }}>
-          <Col span={6}>
+          <Col xs={24} sm={12} md={6}>
             <Card size="small">
               <Statistic title={isAdmin ? 'Tổng số đơn vị' : 'Đơn vị của bạn'} value={summary.totalUnits} />
             </Card>
           </Col>
-          <Col span={6}>
+          <Col xs={24} sm={12} md={6}>
             <Card size="small">
               <Statistic
                 title="Đã nộp báo cáo"
@@ -385,7 +468,7 @@ const DutyReportsPage: React.FC = () => {
               />
             </Card>
           </Col>
-          <Col span={6}>
+          <Col xs={24} sm={12} md={6}>
             <Card size="small">
               <Statistic
                 title="Đã phê duyệt"
@@ -395,7 +478,7 @@ const DutyReportsPage: React.FC = () => {
               />
             </Card>
           </Col>
-          <Col span={6}>
+          <Col xs={24} sm={12} md={6}>
             <Card size="small">
               <Statistic
                 title="Chưa nộp"
@@ -482,7 +565,7 @@ const DutyReportsPage: React.FC = () => {
       >
         <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name="reportedStrength"
                 label="Quân số trực"
@@ -491,7 +574,7 @@ const DutyReportsPage: React.FC = () => {
                 <InputNumber style={{ width: '100%' }} min={0} placeholder="VD: 45" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name="totalStrength"
                 label="Tổng quân số đơn vị"
@@ -553,6 +636,94 @@ const DutyReportsPage: React.FC = () => {
           </Space>
         )}
       </Drawer>
+
+      {/* Admin: Phân công quân nhân theo ngày */}
+      <Modal
+        open={adminAssignModal}
+        title="Phân công quân nhân trực theo ngày (ADMIN)"
+        onCancel={() => setAdminAssignModal(false)}
+        destroyOnClose
+        width={560}
+        footer={[
+          <Button key="cancel" onClick={() => setAdminAssignModal(false)}>Hủy</Button>,
+          <Button key="ok" type="primary" loading={adminAssignLoading} onClick={handleSaveAdminAssign}>
+            Lưu phân công
+          </Button>,
+        ]}
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Chức năng này cho phép cố định quân nhân / chỉ huy phải trực vào một ngày cụ thể."
+        />
+        <Form form={adminAssignForm} layout="vertical">
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item
+                name="date"
+                label="Ngày trực"
+                rules={[{ required: true, message: 'Chọn ngày' }]}
+              >
+                <DatePicker
+                  format="DD/MM/YYYY"
+                  style={{ width: '100%' }}
+                  disabledDate={(current) => {
+                    if (!period) return false;
+                    return current < dayjs(period.startDate).startOf('day') ||
+                           current > dayjs(period.endDate).endOf('day');
+                  }}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                name="unitId"
+                label="Đơn vị"
+                rules={[{ required: true, message: 'Chọn đơn vị' }]}
+              >
+                <Select placeholder="Chọn đơn vị..." showSearch optionFilterProp="label">
+                  {allUnits.map(u => u && (
+                    <Select.Option key={u.id} value={u.id} label={u.name}>
+                      {u.name}
+                    </Select.Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Form.Item
+            name="soldierIds"
+            label="Chọn quân nhân trực"
+            extra={allSoldiers.length === 0 && selectedAdminUnitId ? 'Chọn đơn vị trước để tải danh sách' : `${allSoldiers.length} quân nhân trong đơn vị`}
+          >
+            <Select
+              mode="multiple"
+              placeholder="Chọn quân nhân..."
+              style={{ width: '100%' }}
+              optionFilterProp="label"
+              allowClear
+              disabled={!selectedAdminUnitId}
+            >
+              {allSoldiers.map(s => (
+                <Select.Option key={s.id} value={s.id} label={`${s.fullName} ${s.rank?.name || ''}`}>
+                  <Space>
+                    <span style={{ fontWeight: 500 }}>{s.fullName}</span>
+                    {s.rank?.name && (
+                      <Tag style={{ fontSize: 11 }}>{s.rank.name}</Tag>
+                    )}
+                  </Space>
+                </Select.Option>
+              ))}
+            </Select>
+          </Form.Item>
+
+          <Form.Item name="notes" label="Ghi chú (tùy chọn)">
+            <Input.TextArea rows={2} placeholder="VD: Chỉ huy trực cố định, đi công tác..." />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 };

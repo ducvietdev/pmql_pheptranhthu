@@ -1,1 +1,0 @@
-import{H as e}from"./index-DwyljBNs.js";const s={findAll:()=>e.get("/units"),findTree:()=>e.get("/units/tree"),findOne:t=>e.get(`/units/${t}`),create:t=>e.post("/units",t),update:(t,i)=>e.put(`/units/${t}`,i),remove:t=>e.delete(`/units/${t}`)};export{s as u};

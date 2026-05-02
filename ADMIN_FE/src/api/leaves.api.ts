@@ -101,6 +101,9 @@ export const leaveRequestsApi = {
   batchReject: (ids: string[], notes?: string) =>
     apiClient.post<LeaveRequest[]>('/leaves/requests/batch-reject', { ids, approvalNotes: notes }),
 
+  batchForward: (ids: string[]) =>
+    apiClient.post<LeaveRequest[]>('/leaves/requests/batch-forward', { ids }),
+
   delete: (id: string) => apiClient.delete(`/leaves/requests/${id}`),
 
   exportWord: async (id: string) => {

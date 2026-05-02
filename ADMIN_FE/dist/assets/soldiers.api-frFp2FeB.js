@@ -1,0 +1,1 @@
+import{H as s}from"./index-BbIsaBxQ.js";const i={list:e=>s.get("/soldiers",{params:e}),create:e=>s.post("/soldiers",e),update:(e,o)=>s.put(`/soldiers/${e}`,o),remove:e=>s.delete(`/soldiers/${e}`)};export{i as s};

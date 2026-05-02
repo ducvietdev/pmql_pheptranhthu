@@ -78,7 +78,7 @@ const RoleFormModal: React.FC<Props> = ({ open, editRole, onClose, onSuccess }) 
     >
       <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
         <Row gutter={16}>
-          <Col span={12}>
+          <Col xs={24} md={12}>
             <Form.Item
               name="name"
               label="Tên vai trò"
@@ -87,7 +87,7 @@ const RoleFormModal: React.FC<Props> = ({ open, editRole, onClose, onSuccess }) 
               <Input placeholder="VD: ADMIN" />
             </Form.Item>
           </Col>
-          <Col span={12}>
+          <Col xs={24} md={12}>
             <Form.Item name="description" label="Mô tả">
               <Input placeholder="Mô tả vai trò" />
             </Form.Item>

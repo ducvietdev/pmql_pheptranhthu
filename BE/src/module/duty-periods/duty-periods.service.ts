@@ -517,8 +517,9 @@ export class DutyPeriodsService {
 
     const soldier = await this.soldierRepo.findOne({ where: { id: dto.soldierId } });
     if (!soldier) throw new NotFoundException('Không tìm thấy quân nhân');
-    if (soldier.unitId !== dto.unitId) {
-      throw new BadRequestException('Quân nhân không thuộc đơn vị này');
+    const unitIds = await this.unitsService.getAccessibleUnitIds(dto.unitId);
+    if (!unitIds.includes(soldier.unitId)) {
+      throw new BadRequestException('Quân nhân không thuộc đơn vị này (hoặc đơn vị cấp dưới)');
     }
 
     // Check duplicate
@@ -707,7 +708,9 @@ export class DutyPeriodsService {
     for (const item of dto.items) {
       const hasWork =
         (item.dutyPercentage !== undefined && item.dutyPercentage !== null && item.dutyPercentage > 0) ||
-        (item.commanderName && item.commanderName.trim() !== '');
+        (item.commanderName && item.commanderName.trim() !== '') ||
+        (item.commanderId !== undefined && item.commanderId !== null) ||
+        (item.notes && item.notes.trim() !== '');
 
       const existing = existingMap.get(item.unitId);
 

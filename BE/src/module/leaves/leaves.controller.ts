@@ -22,6 +22,7 @@ import {
   BatchCreateSoldierLeaveRequestDto,
   BatchApproveLeaveRequestDto,
   BatchRejectLeaveRequestDto,
+  BatchForwardLeaveRequestDto,
 } from './dto/leave-request.dto';
 import {
   CreateLeaveBalanceDto,
@@ -141,6 +142,24 @@ export class LeavesController {
     @Request() req: any,
   ) {
     return this.leavesService.batchRejectLeaveRequests(dto, req.user);
+  }
+
+  @Post('requests/batch-forward')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  batchForwardLeaveRequests(
+    @Body() dto: BatchForwardLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.batchForwardLeaveRequests(dto, req.user);
+  }
+
+  @Post('requests/:id/forward')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  forwardLeaveRequest(
+    @Param('id') id: string,
+    @Request() req: any,
+  ) {
+    return this.leavesService.forwardLeaveRequest(id, req.user);
   }
 
   @Delete('requests/:id')

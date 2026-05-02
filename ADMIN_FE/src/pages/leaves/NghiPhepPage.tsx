@@ -30,6 +30,7 @@ import {
   FileWordOutlined,
   FileExcelOutlined,
   DeleteOutlined,
+  ArrowUpOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -284,6 +285,18 @@ const NghiPhepPage: React.FC = () => {
     }
   };
 
+  const handleBatchForward = async (ids: string[]) => {
+    try {
+      await leaveRequestsApi.batchForward(ids);
+      message.success(`Đã chuyển tiếp ${ids.length} đơn lên cấp trên`);
+      setSelectedRowKeys([]);
+      setDetailVisible(false);
+      refresh();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Chuyển tiếp thất bại');
+    }
+  };
+
   const handleBatchReject = async (ids: string[], reason?: string) => {
     try {
       await leaveRequestsApi.batchReject(ids, reason);
@@ -474,7 +487,8 @@ const NghiPhepPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: LeaveRequest) => {
-        const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
+        const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_PENDING';
+        const canForward = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_APPROVED';
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -507,6 +521,17 @@ const NghiPhepPage: React.FC = () => {
                   />
                 </Tooltip>
               </>
+            )}
+            {canForward && (
+              <Tooltip title="Chuyển lên cấp trên">
+                <Button
+                  size="small"
+                  shape="circle"
+                  style={{ ...actionBtnStyle, borderColor: '#722ed1' }}
+                  icon={<ArrowUpOutlined style={{ fontSize: 16, color: '#722ed1' }} />}
+                  onClick={() => handleBatchForward([rec.id])}
+                />
+              </Tooltip>
             )}
             <Tooltip title="Xuất Word">
               <Button
@@ -615,6 +640,13 @@ const NghiPhepPage: React.FC = () => {
                     onClick={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}
                   >
                     Duyệt nhanh ({selectedRowKeys.length})
+                  </Button>
+                  <Button 
+                    style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }}
+                    icon={<ArrowUpOutlined />}
+                    onClick={() => handleBatchForward(selectedRowKeys.map(k => k.toString()))}
+                  >
+                    Chuyển lên cấp trên ({selectedRowKeys.length})
                   </Button>
                   <Button 
                     danger 
@@ -769,11 +801,19 @@ const NghiPhepPage: React.FC = () => {
             </Card>
 
             {(() => {
-              const canApproveDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(selectedRequest.status);
-              return canApproveDetail && (
+              const canApproveDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_PENDING';
+              const canForwardDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_APPROVED';
+              return (
               <Space>
-                <Button type="primary" onClick={() => handleApproveAdmin(selectedRequest.id)}>Phê duyệt</Button>
-                <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
+                {canApproveDetail && (
+                  <>
+                    <Button type="primary" onClick={() => handleApproveAdmin(selectedRequest.id)}>Phê duyệt</Button>
+                    <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
+                  </>
+                )}
+                {canForwardDetail && (
+                  <Button style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }} onClick={() => handleBatchForward([selectedRequest.id])}>Chuyển lên cấp trên</Button>
+                )}
               </Space>
               );
             })()}

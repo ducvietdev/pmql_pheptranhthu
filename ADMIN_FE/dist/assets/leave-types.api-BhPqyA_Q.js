@@ -1,1 +1,0 @@
-import{H as t}from"./index-DwyljBNs.js";const a={findAll:()=>t.get("/leave-types"),findOne:e=>t.get(`/leave-types/${e}`),create:e=>t.post("/leave-types",e),update:(e,p)=>t.put(`/leave-types/${e}`,p),delete:e=>t.delete(`/leave-types/${e}`)};export{a as l};

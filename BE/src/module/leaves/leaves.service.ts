@@ -400,10 +400,11 @@ export class LeavesService {
     });
 
     let nextStatus = LeaveRequestStatus.UNIT_APPROVED;
-    let nextApprovingUnitId = currentUnit?.parentId || null;
+    let nextApprovingUnitId: string | null = currentUnitId || null; // Do not automatically forward
 
-    if (!nextApprovingUnitId) {
+    if (!currentUnit?.parentId) {
       nextStatus = LeaveRequestStatus.APPROVED;
+      nextApprovingUnitId = null; // No one else needs to approve if it's already root
     }
 
     await this.leaveRequestRepository.update(id, {
@@ -424,6 +425,63 @@ export class LeavesService {
     }
 
     return await this.findOneLeaveRequest(id, requester);
+  }
+
+  async forwardLeaveRequest(id: string, requester: any) {
+    const existing = await this.findLeaveRequestInScope(id, requester);
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
+    }
+
+    if (existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
+      throw new BadRequestException('Đơn nghỉ phải được duyệt trước khi chuyển tiếp');
+    }
+
+    const currentUnitId = existing.currentApprovingUnitId;
+    if (!currentUnitId) {
+      throw new BadRequestException('Không tìm thấy đơn vị xử lý hiện tại');
+    }
+    if (requester?.unitId !== currentUnitId) {
+      throw new ForbiddenException('Bạn không thuộc đơn vị đang xử lý đơn này.');
+    }
+
+    const currentUnit = await this.unitRepository.findOne({ where: { id: currentUnitId } });
+    const nextApprovingUnitId = currentUnit?.parentId || null;
+
+    if (!nextApprovingUnitId) {
+      throw new BadRequestException('Đã ở cấp cao nhất, không thể chuyển tiếp');
+    }
+
+    const history = existing.approvalHistory || [];
+    history.push({
+      unitId: currentUnitId,
+      unitName: currentUnit?.name || '',
+      approvedBy: requester?.id,
+      approvedAt: new Date().toISOString(),
+      notes: 'Chuyển lên cấp trên',
+      action: 'FORWARDED'
+    });
+
+    await this.leaveRequestRepository.update(id, {
+      status: LeaveRequestStatus.UNIT_PENDING,
+      currentApprovingUnitId: nextApprovingUnitId,
+      approvalHistory: history,
+    });
+
+    return await this.findOneLeaveRequest(id, requester);
+  }
+
+  async batchForwardLeaveRequests(dto: { ids: string[] }, requester: any) {
+    const results: LeaveRequest[] = [];
+    for (const id of dto.ids) {
+      try {
+        const res = await this.forwardLeaveRequest(id, requester);
+        if (res) results.push(res);
+      } catch (err) {
+        console.error(`Batch forward failed for ${id}:`, err.message);
+      }
+    }
+    return results;
   }
 
   async rejectLeaveRequest(

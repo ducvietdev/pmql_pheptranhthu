@@ -12,7 +12,9 @@ import {
   Tooltip,
   Row,
   Col,
+  Tree,
 } from 'antd';
+import type { DataNode } from 'antd/es/tree';
 import {
   PlusOutlined,
   EditOutlined,
@@ -28,8 +30,8 @@ import SoldierFormModal from './SoldierFormModal';
 const { Title } = Typography;
 
 const actionBtnStyle: React.CSSProperties = {
-  width: 34,
-  height: 34,
+  width: 32,
+  height: 32,
   borderRadius: 10,
 };
 
@@ -53,9 +55,51 @@ const SoldiersPage: React.FC = () => {
     queryFn: () => unitsApi.findAll(),
   });
 
+  const { data: unitsTreeRes } = useQuery({
+    queryKey: ['units', 'tree'],
+    queryFn: () => unitsApi.findTree(),
+  });
+
   const soldiers = data?.data?.data ?? [];
   const total = data?.data?.total ?? 0;
   const units: Unit[] = unitsData?.data ?? [];
+  const unitTreeNodes: Unit[] = unitsTreeRes?.data ?? [];
+
+  const toTreeData = React.useCallback(
+    (nodes: Unit[]): DataNode[] => {
+      return nodes.map((node) => ({
+        key: node.id,
+        title: (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Tag
+              color={node.level === 1 ? 'blue' : node.level === 2 ? 'green' : node.level === 3 ? 'gold' : 'purple'}
+              style={{ border: 'none', padding: '0 6px', fontSize: 11, lineHeight: '18px', margin: 0 }}
+            >
+              {node.code || `Cấp ${node.level}`}
+            </Tag>
+            <span style={{ fontWeight: node.level <= 2 ? 600 : 400, fontSize: 13 }}>{node.name}</span>
+          </div>
+        ),
+        children: toTreeData((node as any).children ?? []),
+      }));
+    },
+    [],
+  );
+
+  const treeData = React.useMemo(() => [
+    { 
+      key: 'all', 
+      title: (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Tag color="cyan" style={{ border: 'none', padding: '0 6px', fontSize: 11, lineHeight: '18px', margin: 0 }}>Tất cả</Tag>
+          <span style={{ fontWeight: 700, color: '#1677ff', fontSize: 13 }}>Toàn bộ đơn vị</span>
+        </div>
+      )
+    },
+    ...toTreeData(unitTreeNodes)
+  ], [unitTreeNodes, toTreeData]);
+
+
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['soldiers'] });
@@ -89,11 +133,13 @@ const SoldiersPage: React.FC = () => {
     {
       title: 'Quân nhân',
       key: 'name',
+      width: 180,
       render: (_: unknown, record: Soldier) => <span style={{ fontWeight: 500 }}>{record.fullName}</span>,
     },
     {
       title: 'Số hiệu quân nhân / Cấp bậc',
       key: 'military',
+      width: 160,
       render: (_: unknown, record: Soldier) => (
         <Space direction="vertical" size={0}>
           <span>{record.militaryIdNumber || '—'}</span>
@@ -101,11 +147,11 @@ const SoldiersPage: React.FC = () => {
         </Space>
       ),
     },
-    {
-      title: 'Nơi thường trú',
-      key: 'residentialAddress',
-      render: (_: unknown, record: Soldier) => record.residentialAddress || '—',
-    },
+    // {
+    //   title: 'Nơi thường trú',
+    //   key: 'residentialAddress',
+    //   render: (_: unknown, record: Soldier) => record.residentialAddress || '—',
+    // },
     {
       title: 'Khoảng cách',
       key: 'distanceToUnit',
@@ -128,12 +174,12 @@ const SoldiersPage: React.FC = () => {
       key: 'unit',
       render: (_: unknown, record: Soldier) => getUnitDisplay(record),
     },
-    {
-      title: 'Ngày nhập ngũ',
-      key: 'enlistmentDate',
-      render: (_: unknown, record: Soldier) =>
-        record.enlistmentDate ? dayjs(record.enlistmentDate).format('DD/MM/YYYY') : '—',
-    },
+    // {
+    //   title: 'Ngày nhập ngũ',
+    //   key: 'enlistmentDate',
+    //   render: (_: unknown, record: Soldier) =>
+    //     record.enlistmentDate ? dayjs(record.enlistmentDate).format('DD/MM/YYYY') : '—',
+    // },
     {
       title: 'Số năm công tác',
       dataIndex: 'yearsOfService',
@@ -154,14 +200,14 @@ const SoldiersPage: React.FC = () => {
         const remainingDays = totalDays - usedDays;
         return (
           <Space direction="vertical" size={2}>
-            <Tag color="blue" bordered={false} style={{ width: 90 }}>
-              <span style={{ color: '#8c8c8c' }}>Tổng:</span> <b style={{ float: 'right' }}>{totalDays}</b>
+            <Tag color="blue" bordered={false} style={{ width: 110, display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: '#8c8c8c' }}>Tổng:</span> <b>{totalDays}</b>
             </Tag>
-            <Tag color="volcano" bordered={false} style={{ width: 90 }}>
-              <span style={{ color: '#8c8c8c' }}>Đã nghỉ:</span> <b style={{ float: 'right' }}>{usedDays}</b>
+            <Tag color="volcano" bordered={false} style={{ width: 110, display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: '#8c8c8c' }}>Đã nghỉ:</span> <b>{usedDays}</b>
             </Tag>
-            <Tag color={remainingDays > 0 ? "success" : "error"} bordered={false} style={{ width: 90 }}>
-              <span style={{ color: '#8c8c8c' }}>Còn:</span> <b style={{ float: 'right' }}>{remainingDays}</b>
+            <Tag color={remainingDays > 0 ? "success" : "error"} bordered={false} style={{ width: 110, display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: '#8c8c8c' }}>Còn:</span> <b>{remainingDays}</b>
             </Tag>
           </Space>
         );
@@ -208,57 +254,71 @@ const SoldiersPage: React.FC = () => {
     <div>
       <Title level={4} style={{ marginBottom: 16 }}>Danh sách quân nhân</Title>
 
-      <Card>
-        <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-          <Col flex="auto">
-            <Select
-              allowClear
-              placeholder="Lọc theo đơn vị"
-              style={{ width: 260 }}
-              value={unitFilter}
-              onChange={(value) => {
-                setUnitFilter(value);
+      <Row gutter={16}>
+                    <Col xs={24} sm={8} md={6} lg={6}>
+          <Card title="Cây đơn vị" styles={{ body: { padding: '12px 8px', overflowX: 'auto', maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' } }}>
+            <Tree
+              treeData={treeData}
+              defaultExpandAll
+              blockNode
+              showLine={{ showLeafIcon: false }}
+              selectedKeys={unitFilter ? [unitFilter] : ['all']}
+              onSelect={(selectedKeys) => {
+                const key = selectedKeys[0] as string;
+                if (key === 'all' || !key) {
+                  setUnitFilter(undefined);
+                } else {
+                  setUnitFilter(key);
+                }
                 setPage(1);
               }}
-              options={units.map((unit) => ({
-                value: unit.id,
-                label: `${unit.code} - ${unit.name}`,
-              }))}
             />
-          </Col>
-          <Col>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => {
-                setEditSoldier(null);
-                setFormOpen(true);
-              }}
-            >
-              Thêm quân nhân
-            </Button>
-          </Col>
-        </Row>
+          </Card>
+        </Col>
+        
+                    <Col xs={24} sm={16} md={18} lg={18}>
+          <Card>
+            <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
+              <Col flex="auto">
+                <div style={{ fontSize: 16, fontWeight: 500, lineHeight: '32px' }}>
+                  {unitFilter ? `Danh sách quân nhân: ${units.find((u) => u.id === unitFilter)?.name || ''}` : 'Toàn bộ quân nhân'}
+                </div>
+              </Col>
+              <Col>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => {
+                    setEditSoldier(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  Thêm quân nhân
+                </Button>
+              </Col>
+            </Row>
 
-        <Table
-          dataSource={soldiers}
-          columns={columns}
-          rowKey="id"
-          loading={isLoading}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            showTotal: (value) => `Tổng ${value} quân nhân`,
-            onChange: (nextPage, nextPageSize) => {
-              setPage(nextPage);
-              setPageSize(nextPageSize);
-            },
-          }}
-          scroll={{ x: 1280 }}
-        />
-      </Card>
+            <Table
+              dataSource={soldiers}
+              columns={columns}
+              rowKey="id"
+              loading={isLoading}
+              pagination={{
+                current: page,
+                pageSize,
+                total,
+                showSizeChanger: true,
+                showTotal: (value) => `Tổng ${value} quân nhân`,
+                onChange: (nextPage, nextPageSize) => {
+                  setPage(nextPage);
+                  setPageSize(nextPageSize);
+                },
+              }}
+              scroll={{ x: 1000 }}
+            />
+          </Card>
+        </Col>
+      </Row>
 
       <SoldierFormModal
         open={formOpen}

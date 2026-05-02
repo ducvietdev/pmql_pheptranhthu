@@ -1,0 +1,24 @@
+/* TranhThuPage responsive styles */
+.tranh-thu-page {
+  padding: 16px;
+}
+.tranh-thu-card {
+  margin-bottom: 16px;
+}
+.responsive-table {
+  width: 100%;
+  overflow-x: auto;
+}
+/* Mobile adjustments */
+@media (max-width: 768px) {
+  .tranh-thu-page {
+    padding: 8px;
+  }
+  .tranh-thu-card {
+    padding: 12px;
+  }
+  .action-space {
+    flex-direction: column;
+    gap: 8px;
+  }
+}

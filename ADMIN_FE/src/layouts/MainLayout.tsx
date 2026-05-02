@@ -200,8 +200,11 @@ const MainLayout: React.FC = () => {
       <Sider
         collapsible
         collapsed={collapsed}
+        onCollapse={(value) => setCollapsed(value)}
+        breakpoint="lg"
         trigger={null}
         width={240}
+        collapsedWidth={80}
         style={{ background: token.colorPrimaryText ?? '#0f2546' }}
         theme="dark"
       >
@@ -248,7 +251,7 @@ const MainLayout: React.FC = () => {
         <Header
           style={{
             background: '#fff',
-            padding: '0 24px',
+            padding: '0 16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -280,8 +283,9 @@ const MainLayout: React.FC = () => {
 
         <Content
           style={{
-            margin: '24px',
+            margin: '16px',
             minHeight: 280,
+            overflow: 'auto',
           }}
         >
           <Outlet />

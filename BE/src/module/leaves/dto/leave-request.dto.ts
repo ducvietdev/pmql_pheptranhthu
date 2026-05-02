@@ -117,6 +117,12 @@ export class BatchApproveLeaveRequestDto {
   approvalNotes?: string;
 }
 
+export class BatchForwardLeaveRequestDto {
+  @IsArray()
+  @IsString({ each: true })
+  ids: string[];
+}
+
 
 export class BatchRejectLeaveRequestDto {
   @IsArray()

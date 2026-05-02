@@ -196,7 +196,7 @@ const SoldierFormModal: React.FC<Props> = ({ open, editSoldier, onClose, onSucce
     >
       <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
         <Row gutter={24}>
-          <Col span={12}>
+          <Col xs={24} md={12}>
             <Form.Item
               name="fullName"
               label="Họ tên quân nhân"
@@ -238,7 +238,7 @@ const SoldierFormModal: React.FC<Props> = ({ open, editSoldier, onClose, onSucce
             </Form.Item>
           </Col>
 
-          <Col span={12}>
+          <Col xs={24} md={12}>
             <Form.Item name="enlistmentDate" label="Ngày nhập ngũ">
               <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
             </Form.Item>
