@@ -61,7 +61,9 @@ const STATUS_LABEL: Record<LeaveRequestStatus, string> = {
   DRAFT: 'Nháp',
   UNIT_PENDING: 'Chờ duyệt',
   UNIT_APPROVED: 'Đã duyệt ĐV',
-  APPROVED: 'Đã duyệt',
+  PENDING_ADMIN_APPROVAL: 'Chờ ADMIN duyệt',
+  APPROVED: 'Đã duyệt (chờ ký)',
+  SIGNED: 'Đã ký hoàn tất',
   REJECTED: 'Từ chối',
   CANCELLED: 'Đã hủy',
 };
@@ -70,10 +72,14 @@ const STATUS_COLOR: Record<LeaveRequestStatus, string> = {
   DRAFT: 'default',
   UNIT_PENDING: 'processing',
   UNIT_APPROVED: 'cyan',
+  PENDING_ADMIN_APPROVAL: 'gold',
   APPROVED: 'success',
+  SIGNED: 'blue',
   REJECTED: 'error',
   CANCELLED: 'default',
 };
+
+const canPrintLeaveRequest = (rec: LeaveRequest) => rec.status === 'APPROVED' || rec.status === 'SIGNED';
 
 const LEAVE_TYPE_CODES = ['PHEP_THUONG', 'PHEP_DAC_BIET'];
 
@@ -91,6 +97,12 @@ const NghiPhepPage: React.FC = () => {
   const roles = authUser?.roles ?? [];
   const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
   const isUser = roles.includes('USER');
+  const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
+
+  // Cấp trên trực tiếp duyệt khi đơn ở cấp đơn vị; ADMIN chỉ duyệt khi đã qua hết các cấp đơn vị
+  const canApproveLeave = (rec: LeaveRequest) =>
+    (isGlobalAdmin && rec.status === 'PENDING_ADMIN_APPROVAL') ||
+    (!!authUser?.unitId && authUser.unitId === rec.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status));
 
   const [activeTab, setActiveTab] = useState<string>('PHEP_THUONG');
   const [selectedUnit, setSelectedUnit] = useState<string | undefined>();
@@ -279,6 +291,17 @@ const NghiPhepPage: React.FC = () => {
       refresh();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Duyệt thất bại');
+    }
+  };
+
+  const handleSign = async (id: string) => {
+    try {
+      await leaveRequestsApi.sign(id, {});
+      message.success('Đã xác nhận thủ trưởng ký');
+      setDetailVisible(false);
+      refresh();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Xác nhận ký thất bại');
     }
   };
 
@@ -515,11 +538,8 @@ const NghiPhepPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: LeaveRequest) => {
-        const isGlobalAdmin = authUser?.roles?.includes('SUPER_ADMIN') || (authUser?.roles?.includes('ADMIN') && !authUser?.unitId);
-        const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
-        const isApprover = (isGlobalAdmin && (!rec.currentApprovingUnitId || rec.currentApprovingUnitId === rootUnitId)) || 
-                           ((isAdmin || isUser) && authUser?.unitId === rec.currentApprovingUnitId);
-        const canApprove = isApprover && rec.status === 'UNIT_PENDING';
+        const canApprove = canApproveLeave(rec);
+        const canPrint = canPrintLeaveRequest(rec);
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -572,19 +592,21 @@ const NghiPhepPage: React.FC = () => {
               </>
             )}
 
-            <Tooltip title="Xuất Word">
+            <Tooltip title={canPrint ? 'Xuất Word' : 'Chỉ in được sau khi ADMIN phê duyệt'}>
               <Button
                 size="small"
                 shape="circle"
+                disabled={!canPrint}
                 style={{ ...actionBtnStyle, borderColor: '#108ee9' }}
                 icon={<FileWordOutlined style={{ fontSize: 16, color: '#108ee9' }} />}
                 onClick={() => handleExportWord(rec.id)}
               />
             </Tooltip>
-            <Tooltip title="Xuất Excel">
+            <Tooltip title={canPrint ? 'Xuất Excel' : 'Chỉ in được sau khi ADMIN phê duyệt'}>
               <Button
                 size="small"
                 shape="circle"
+                disabled={!canPrint}
                 style={{ ...actionBtnStyle, borderColor: '#00a854' }}
                 icon={<FileExcelOutlined style={{ fontSize: 16, color: '#00a854' }} />}
                 onClick={() => handleExportExcelSingle(rec.id)}
@@ -800,9 +822,7 @@ const NghiPhepPage: React.FC = () => {
                 selectedRowKeys,
                 onChange: (keys) => setSelectedRowKeys(keys),
                 getCheckboxProps: (rec: LeaveRequest) => {
-                  const isApprover = (isAdmin || isUser) && authUser?.unitId === rec.currentApprovingUnitId;
-                  const canSelect = isApprover && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
-                  return { disabled: !canSelect };
+                  return { disabled: !canApproveLeave(rec) };
                 }
               } : undefined}
             />
@@ -841,16 +861,21 @@ const NghiPhepPage: React.FC = () => {
             <Card size="small" title="Tiến trình phê duyệt" bordered={false} style={{ background: '#fafafa' }}>
               <Timeline
                 items={
-                  (selectedRequest.approvalHistory || []).map((step) => ({
-                    color: step.action === 'APPROVED' ? 'green' : 'red',
-                    children: (
-                      <>
-                        <div style={{ fontWeight: 600 }}>{step.unitName} - {step.action === 'APPROVED' ? 'Đã duyệt' : 'Từ chối'}</div>
-                        <div style={{ fontSize: 12, color: 'gray' }}>{dayjs(step.approvedAt).format('HH:mm DD/MM/YYYY')}</div>
-                        {step.notes && <div>Ghi chú: {step.notes}</div>}
-                      </>
-                    )
-                  }))
+                  (selectedRequest.approvalHistory || []).map((step) => {
+                    const isApproved = step.action === 'APPROVED' || step.action === 'UNIT_APPROVED';
+                    return {
+                      color: isApproved ? 'green' : 'red',
+                      children: (
+                        <>
+                          <div style={{ fontWeight: 600 }}>
+                            {step.unitName || 'ADMIN'} - {isApproved ? 'Đã duyệt' : 'Từ chối'}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'gray' }}>{dayjs(step.approvedAt).format('HH:mm DD/MM/YYYY')}</div>
+                          {step.notes && <div>Ghi chú: {step.notes}</div>}
+                        </>
+                      ),
+                    };
+                  })
                 }
               />
               {(!selectedRequest.approvalHistory || selectedRequest.approvalHistory.length === 0) && (
@@ -859,11 +884,7 @@ const NghiPhepPage: React.FC = () => {
             </Card>
 
             {(() => {
-              const isGlobalAdmin = authUser?.roles?.includes('SUPER_ADMIN') || (authUser?.roles?.includes('ADMIN') && !authUser?.unitId);
-              const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
-              const isApproverDetail = (isGlobalAdmin && (!selectedRequest.currentApprovingUnitId || selectedRequest.currentApprovingUnitId === rootUnitId)) || 
-                                       ((isAdmin || isUser) && authUser?.unitId === selectedRequest.currentApprovingUnitId);
-              const canApproveDetail = isApproverDetail && selectedRequest.status === 'UNIT_PENDING';
+              const canApproveDetail = canApproveLeave(selectedRequest);
               return (
               <Space>
                 {canApproveDetail && (
@@ -872,13 +893,16 @@ const NghiPhepPage: React.FC = () => {
                     <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
                   </>
                 )}
+                {isAdmin && selectedRequest.status === 'APPROVED' && (
+                  <Button onClick={() => handleSign(selectedRequest.id)}>Xác nhận thủ trưởng đã ký</Button>
+                )}
               </Space>
               );
             })()}
 
             <Space>
-              <Button icon={<FileWordOutlined />} onClick={() => handleExportWord(selectedRequest.id)}>Xuất Word</Button>
-              <Button icon={<FileExcelOutlined />} onClick={() => handleExportExcelSingle(selectedRequest.id)}>Xuất Excel</Button>
+              <Button icon={<FileWordOutlined />} disabled={!canPrintLeaveRequest(selectedRequest)} onClick={() => handleExportWord(selectedRequest.id)}>Xuất Word</Button>
+              <Button icon={<FileExcelOutlined />} disabled={!canPrintLeaveRequest(selectedRequest)} onClick={() => handleExportExcelSingle(selectedRequest.id)}>Xuất Excel</Button>
             </Space>
           </Space>
         )}

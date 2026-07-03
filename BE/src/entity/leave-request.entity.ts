@@ -13,9 +13,11 @@ import { Soldier } from './soldier.entity';
 
 export enum LeaveRequestStatus {
   DRAFT = 'DRAFT', // Nháp
-  UNIT_PENDING = 'UNIT_PENDING', // Chờ duyệt cấp đơn vị
-  UNIT_APPROVED = 'UNIT_APPROVED', // Đã duyệt cấp đơn vị
-  APPROVED = 'APPROVED', // Đã duyệt
+  UNIT_PENDING = 'UNIT_PENDING', // Chờ duyệt cấp đơn vị (cấp trên trực tiếp)
+  UNIT_APPROVED = 'UNIT_APPROVED', // Đã duyệt tại 1 cấp đơn vị, đang chuyển lên cấp trên kế tiếp
+  PENDING_ADMIN_APPROVAL = 'PENDING_ADMIN_APPROVAL', // Đã duyệt hết các cấp đơn vị, chờ ADMIN phê duyệt
+  APPROVED = 'APPROVED', // ADMIN đã phê duyệt - đủ điều kiện in để thủ trưởng ký
+  SIGNED = 'SIGNED', // Đã in và được thủ trưởng ký (hoàn tất)
   REJECTED = 'REJECTED', // Từ chối
   CANCELLED = 'CANCELLED', // Hủy
 }
@@ -103,6 +105,13 @@ export class LeaveRequest {
 
   @Column({ type: 'json', nullable: true })
   approvalHistory?: any;
+
+  // Xác nhận thủ trưởng đã ký sau khi in (chỉ thực hiện được sau khi ADMIN phê duyệt)
+  @Column({ nullable: true })
+  signedBy?: string;
+
+  @Column({ type: 'datetime', nullable: true })
+  signedDate?: Date;
 
   // Các trường cho tranh thủ theo tuần (Utilizer Leave)
   @Column({ type: 'int', nullable: true })

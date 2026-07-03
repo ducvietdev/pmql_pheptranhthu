@@ -227,12 +227,12 @@ export interface LeaveBalance {
 
 // ─── Approval History ────────────────────────────────────────────────────────
 export interface ApprovalHistoryItem {
-  unitId: string;
+  unitId: string | null;
   unitName: string;
   approvedBy: string;
   approvedAt: string;
   notes: string;
-  action: 'APPROVED' | 'REJECTED';
+  action: 'UNIT_APPROVED' | 'APPROVED' | 'REJECTED' | 'FORWARDED';
 }
 
 // ─── LeaveRequest ──────────────────────────────────────────────────────────────
@@ -240,7 +240,9 @@ export type LeaveRequestStatus =
   | 'DRAFT'
   | 'UNIT_PENDING'
   | 'UNIT_APPROVED'
+  | 'PENDING_ADMIN_APPROVAL'
   | 'APPROVED'
+  | 'SIGNED'
   | 'REJECTED'
   | 'CANCELLED';
 export interface LeaveRequest {
@@ -262,6 +264,8 @@ export interface LeaveRequest {
   approvedBy?: string;
   approvedDate?: string;
   approvalNotes?: string;
+  signedBy?: string;
+  signedDate?: string;
   weekNumber?: number;
   utilizationPercentage?: number;
   user?: User;

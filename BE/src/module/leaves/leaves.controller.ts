@@ -23,6 +23,7 @@ import {
   BatchApproveLeaveRequestDto,
   BatchRejectLeaveRequestDto,
   BatchForwardLeaveRequestDto,
+  SignLeaveRequestDto,
 } from './dto/leave-request.dto';
 import {
   CreateLeaveBalanceDto,
@@ -160,6 +161,16 @@ export class LeavesController {
     @Request() req: any,
   ) {
     return this.leavesService.forwardLeaveRequest(id, req.user);
+  }
+
+  @Post('requests/:id/sign')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  signLeaveRequest(
+    @Param('id') id: string,
+    @Body() signLeaveRequestDto: SignLeaveRequestDto,
+    @Request() req: any,
+  ) {
+    return this.leavesService.signLeaveRequest(id, signLeaveRequestDto, req.user);
   }
 
   @Delete('requests/:id')

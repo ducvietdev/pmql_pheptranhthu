@@ -21,6 +21,7 @@ import {
   BatchCreateSoldierLeaveRequestDto,
   BatchApproveLeaveRequestDto,
   BatchRejectLeaveRequestDto,
+  SignLeaveRequestDto,
 } from './dto/leave-request.dto';
 import {
   CreateLeaveBalanceDto,
@@ -182,14 +183,8 @@ export class LeavesService {
       }
     }
 
-    // Luôn ưu tiên gán đơn vị cha làm người duyệt đầu tiên nếu có (và cha không phải đơn vị gốc level 1)
-    let currentApprovingUnitId = targetUser.unitId;
-    if (targetUser.unit?.parentId) {
-      const parentUnit = await this.unitRepository.findOne({ where: { id: targetUser.unit.parentId } });
-      if (parentUnit && parentUnit.level > 1) {
-        currentApprovingUnitId = targetUser.unit.parentId;
-      }
-    }
+    // Cấp trên trực tiếp của quân nhân (chỉ huy đơn vị của chính quân nhân) là người duyệt đầu tiên
+    const currentApprovingUnitId = targetUser.unitId;
 
     const leaveRequest = this.leaveRequestRepository.create(
       {
@@ -249,14 +244,8 @@ export class LeavesService {
         if (Number(item.leaveDays) > remaining) continue;
       }
 
-      // Luôn ưu tiên gán đơn vị cha làm người duyệt đầu tiên nếu có (và cha không phải đơn vị gốc level 1)
-      let currentApprovingUnitId = soldier.unitId;
-      if (soldier.unit?.parentId) {
-        const parentUnit = await this.unitRepository.findOne({ where: { id: soldier.unit.parentId } });
-        if (parentUnit && parentUnit.level > 1) {
-          currentApprovingUnitId = soldier.unit.parentId;
-        }
-      }
+      // Cấp trên trực tiếp của quân nhân (chỉ huy đơn vị của chính quân nhân) là người duyệt đầu tiên
+      const currentApprovingUnitId = soldier.unitId;
 
       const leaveRequest = this.leaveRequestRepository.create({
         soldierId: soldier.id,
@@ -385,71 +374,107 @@ export class LeavesService {
       throw new NotFoundException('Không tìm thấy đơn đăng ký hoặc bạn không có quyền truy cập đơn này.');
     }
 
-    if (existing.status !== LeaveRequestStatus.UNIT_PENDING && existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
+    const approvableStatuses = [
+      LeaveRequestStatus.UNIT_PENDING,
+      LeaveRequestStatus.UNIT_APPROVED,
+      LeaveRequestStatus.PENDING_ADMIN_APPROVAL,
+    ];
+    if (!approvableStatuses.includes(existing.status)) {
       throw new BadRequestException('Đơn hiện không ở trạng thái có thể phê duyệt.');
     }
 
+    // ADMIN/SUPER_ADMIN không gắn đơn vị = cấp phê duyệt cuối cùng (cơ quan ADMIN)
+    const isFinalApprover = requester?.roles?.includes('SUPER_ADMIN') || (requester?.roles?.includes('ADMIN') && !requester?.unitId);
+    const history = existing.approvalHistory || [];
+
+    // Bước 2: Đơn đã duyệt xong tất cả các cấp đơn vị, chờ ADMIN phê duyệt cuối cùng
+    if (existing.status === LeaveRequestStatus.PENDING_ADMIN_APPROVAL) {
+      if (!isFinalApprover) {
+        throw new ForbiddenException('Đơn đã duyệt xong cấp đơn vị, chỉ cơ quan ADMIN mới có quyền phê duyệt bước này.');
+      }
+
+      history.push({
+        unitId: null,
+        unitName: 'ADMIN',
+        approvedBy: approveLeaveRequestDto.approvedBy || requester?.id,
+        approvedAt: new Date().toISOString(),
+        notes: approveLeaveRequestDto.approvalNotes || '',
+        action: 'APPROVED',
+      });
+
+      await this.leaveRequestRepository.update(id, {
+        status: LeaveRequestStatus.APPROVED,
+        currentApprovingUnitId: null,
+        approvalHistory: history,
+        approvedBy: approveLeaveRequestDto.approvedBy || requester?.id,
+        approvedDate: new Date(),
+        approvalNotes: approveLeaveRequestDto.approvalNotes,
+      });
+
+      if (existing.leaveTypeId) {
+        await this.leaveBalanceRepository.increment(
+          { userId: existing.userId, leaveTypeId: existing.leaveTypeId },
+          'usedDays',
+          existing.leaveDays,
+        );
+      }
+
+      return await this.findOneLeaveRequest(id, requester);
+    }
+
+    // Bước 1: Duyệt tuần tự qua từng cấp đơn vị, bắt đầu từ cấp trên trực tiếp của người xin
     const currentUnitId = existing.currentApprovingUnitId;
     if (!currentUnitId) {
       throw new BadRequestException('Đơn này đã hoàn tất quy trình phê duyệt tại đơn vị.');
     }
 
-    const isSuperAdmin = requester?.roles?.includes('SUPER_ADMIN') || (requester?.roles?.includes('ADMIN') && !requester?.unitId);
-    if (!isSuperAdmin) {
-      // Chỉ cho phép đơn vị đang được giao quyền phê duyệt xử lý
-      if (!currentUnitId || requester?.unitId !== currentUnitId) {
-        console.log(`Forbidden: Requester unit ${requester?.unitId} is not the Current Approving unit ${currentUnitId}`);
-        throw new ForbiddenException('Bạn không thuộc đơn vị đang được giao quyền phê duyệt đơn này.');
-      }
+    if (isFinalApprover) {
+      throw new ForbiddenException('Đơn phải được duyệt tuần tự qua các cấp đơn vị trước khi chuyển lên ADMIN phê duyệt.');
+    }
+
+    if (requester?.unitId !== currentUnitId) {
+      throw new ForbiddenException('Bạn không thuộc đơn vị đang được giao quyền phê duyệt đơn này.');
     }
 
     const currentUnit = await this.unitRepository.findOne({ where: { id: currentUnitId } });
-    const history = existing.approvalHistory || [];
     history.push({
       unitId: currentUnitId,
       unitName: currentUnit?.name || '',
       approvedBy: approveLeaveRequestDto.approvedBy || requester?.id,
       approvedAt: new Date().toISOString(),
       notes: approveLeaveRequestDto.approvalNotes || '',
-      action: isSuperAdmin ? 'APPROVED' : 'UNIT_APPROVED',
+      action: 'UNIT_APPROVED',
     });
 
-    let nextStatus: LeaveRequestStatus;
-    let nextApprovingUnitId: string | null;
-    if (isSuperAdmin) {
-      // Phê duyệt cuối bởi ADMIN/SUPER_ADMIN
-      nextStatus = LeaveRequestStatus.APPROVED;
-      nextApprovingUnitId = null;
-    } else {
-      // Đơn vị cấp dưới phê duyệt → chuyển quyền lên cấp trên (parentId) và đánh dấu đã phê duyệt tại cấp này
-      const parentUnitId = currentUnit?.parentId || null;
-      if (parentUnitId) {
-        // Còn cấp trên → giữ trạng thái UNIT_APPROVED và chuyển quyền cho cấp trên
-        nextStatus = LeaveRequestStatus.UNIT_APPROVED;
-        nextApprovingUnitId = parentUnitId;
-      } else {
-        // Không còn cấp trên → giữ nguyên đơn vị hiện tại
-        nextStatus = LeaveRequestStatus.UNIT_APPROVED;
-        nextApprovingUnitId = currentUnitId;
-      }
-    }
+    // Còn cấp trên → chuyển quyền duyệt lên cấp trên kế tiếp; hết cấp trên → chuyển sang chờ ADMIN phê duyệt
+    const parentUnitId = currentUnit?.parentId || null;
+    const nextStatus = parentUnitId ? LeaveRequestStatus.UNIT_APPROVED : LeaveRequestStatus.PENDING_ADMIN_APPROVAL;
 
     await this.leaveRequestRepository.update(id, {
       status: nextStatus,
-      currentApprovingUnitId: nextApprovingUnitId,
+      currentApprovingUnitId: parentUnitId,
       approvalHistory: history,
-      approvedBy: nextStatus === LeaveRequestStatus.APPROVED ? (approveLeaveRequestDto.approvedBy || requester?.id) : existing.approvedBy,
-      approvedDate: nextStatus === LeaveRequestStatus.APPROVED ? new Date() : existing.approvedDate,
       approvalNotes: approveLeaveRequestDto.approvalNotes,
     });
 
-    if (nextStatus === LeaveRequestStatus.APPROVED && existing.leaveTypeId) {
-      await this.leaveBalanceRepository.increment(
-        { userId: existing.userId, leaveTypeId: existing.leaveTypeId },
-        'usedDays',
-        existing.leaveDays,
-      );
+    return await this.findOneLeaveRequest(id, requester);
+  }
+
+  async signLeaveRequest(id: string, signLeaveRequestDto: SignLeaveRequestDto, requester: any) {
+    const existing = await this.findLeaveRequestInScope(id, requester);
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy đơn hoặc không có quyền truy cập.');
     }
+
+    if (existing.status !== LeaveRequestStatus.APPROVED) {
+      throw new BadRequestException('Chỉ có thể xác nhận thủ trưởng đã ký sau khi ADMIN đã phê duyệt đơn.');
+    }
+
+    await this.leaveRequestRepository.update(id, {
+      status: LeaveRequestStatus.SIGNED,
+      signedBy: signLeaveRequestDto.signedBy || requester?.id,
+      signedDate: new Date(),
+    });
 
     return await this.findOneLeaveRequest(id, requester);
   }
@@ -525,16 +550,23 @@ export class LeavesService {
       throw new NotFoundException('Không tìm thấy đơn hoặc không có quyền truy cập.');
     }
 
-    if (existing.status !== LeaveRequestStatus.UNIT_PENDING && existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
+    const rejectableStatuses = [
+      LeaveRequestStatus.UNIT_PENDING,
+      LeaveRequestStatus.UNIT_APPROVED,
+      LeaveRequestStatus.PENDING_ADMIN_APPROVAL,
+    ];
+    if (!rejectableStatuses.includes(existing.status)) {
       throw new BadRequestException('Đơn hiện không ở trạng thái có thể từ chối.');
     }
 
     const currentUnitId = existing.currentApprovingUnitId;
-    const isSuperAdmin = requester?.roles?.includes('SUPER_ADMIN') || (requester?.roles?.includes('ADMIN') && !requester?.unitId);
-    if (!isSuperAdmin) {
-      if (!currentUnitId || requester?.unitId !== currentUnitId) {
-        throw new ForbiddenException('Bạn không thuộc đơn vị đang được quyền xử lý đơn này.');
+    const isFinalApprover = requester?.roles?.includes('SUPER_ADMIN') || (requester?.roles?.includes('ADMIN') && !requester?.unitId);
+    if (existing.status === LeaveRequestStatus.PENDING_ADMIN_APPROVAL) {
+      if (!isFinalApprover) {
+        throw new ForbiddenException('Đơn đã duyệt xong cấp đơn vị, chỉ cơ quan ADMIN mới có quyền từ chối bước này.');
       }
+    } else if (!currentUnitId || requester?.unitId !== currentUnitId) {
+      throw new ForbiddenException('Bạn không thuộc đơn vị đang được quyền xử lý đơn này.');
     }
 
     const history = existing.approvalHistory || [];
@@ -649,6 +681,9 @@ export class LeavesService {
   async exportWord(id: string, requester: any): Promise<Buffer> {
     const existing = await this.findLeaveRequestInScope(id, requester);
     if (!existing) throw new NotFoundException('Không tìm thấy đơn nghỉ');
+    if (![LeaveRequestStatus.APPROVED, LeaveRequestStatus.SIGNED].includes(existing.status)) {
+      throw new BadRequestException('Chỉ có thể in đơn sau khi đã được ADMIN phê duyệt.');
+    }
 
     const doc = new Document({
       sections: [{
@@ -682,10 +717,15 @@ export class LeavesService {
       .leftJoinAndSelect('user.unit', 'uUnit')
       .leftJoinAndSelect('user.rank', 'uRank')
       .leftJoinAndSelect('lr.leaveType', 'leaveType')
-      .where('lr.id IN (:...ids)', { ids });
+      .where('lr.id IN (:...ids)', { ids })
+      .andWhere('lr.status IN (:...statuses)', {
+        statuses: [LeaveRequestStatus.APPROVED, LeaveRequestStatus.SIGNED],
+      });
 
     const requests = await query.getMany();
-    if (requests.length === 0) throw new NotFoundException('Không tìm thấy đơn nghỉ nào');
+    if (requests.length === 0) {
+      throw new NotFoundException('Không có đơn nào đủ điều kiện in (đơn phải được ADMIN phê duyệt trước).');
+    }
 
     // Create a table-based document for signing
     const { Table, TableRow, TableCell, WidthType, BorderStyle } = require('docx');
@@ -754,6 +794,9 @@ export class LeavesService {
   async exportExcel(id: string, requester: any): Promise<Buffer> {
     const existing = await this.findLeaveRequestInScope(id, requester);
     if (!existing) throw new NotFoundException('Không tìm thấy đơn nghỉ');
+    if (![LeaveRequestStatus.APPROVED, LeaveRequestStatus.SIGNED].includes(existing.status)) {
+      throw new BadRequestException('Chỉ có thể in đơn sau khi đã được ADMIN phê duyệt.');
+    }
 
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Don Xin Nghi');

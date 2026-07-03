@@ -46,7 +46,9 @@ const STATUS_LABEL: Record<LeaveRequestStatus, string> = {
   DRAFT: 'Nháp',
   UNIT_PENDING: 'Chờ duyệt đơn vị',
   UNIT_APPROVED: 'Đã duyệt đơn vị',
-  APPROVED: 'Đã duyệt ADMIN',
+  PENDING_ADMIN_APPROVAL: 'Chờ ADMIN duyệt',
+  APPROVED: 'Đã duyệt ADMIN (chờ ký)',
+  SIGNED: 'Đã ký hoàn tất',
   REJECTED: 'Từ chối',
   CANCELLED: 'Đã hủy',
 };
@@ -55,7 +57,9 @@ const STATUS_COLOR: Record<LeaveRequestStatus, string> = {
   DRAFT: 'default',
   UNIT_PENDING: 'processing',
   UNIT_APPROVED: 'cyan',
+  PENDING_ADMIN_APPROVAL: 'gold',
   APPROVED: 'success',
+  SIGNED: 'blue',
   REJECTED: 'error',
   CANCELLED: 'default',
 };
@@ -92,6 +96,12 @@ const LeavesPage: React.FC = () => {
   const roles = authUser?.roles ?? [];
   const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN') || roles.includes('SUB_ADMIN');
   const isUser = roles.includes('USER');
+  const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
+
+  // Cấp trên trực tiếp duyệt khi đơn ở cấp đơn vị; ADMIN chỉ duyệt khi đã qua hết các cấp đơn vị
+  const canApproveLeave = (rec: LeaveRequest) =>
+    (isGlobalAdmin && rec.status === 'PENDING_ADMIN_APPROVAL') ||
+    (!!authUser?.unitId && authUser.unitId === rec.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status));
 
   const { data: leavesRes, isLoading } = useQuery({
     queryKey: ['leave-requests', statusFilter, dateRange],
@@ -174,9 +184,9 @@ const LeavesPage: React.FC = () => {
       }
       
       groups[key].totalCount++;
-      if (item.status === 'APPROVED') groups[key].approvedCount++;
+      if (item.status === 'APPROVED' || item.status === 'SIGNED') groups[key].approvedCount++;
       else if (item.status === 'REJECTED') groups[key].rejectedCount++;
-      else if (item.status === 'UNIT_PENDING' || item.status === 'UNIT_APPROVED') groups[key].pendingCount++;
+      else if (['UNIT_PENDING', 'UNIT_APPROVED', 'PENDING_ADMIN_APPROVAL'].includes(item.status)) groups[key].pendingCount++;
       
       groups[key].items.push(item);
     });
@@ -255,13 +265,7 @@ const LeavesPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: GroupedLeave) => {
-        const rootUnitId = unitsRes?.data?.find(u => !u.parentId)?.id;
-        const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
-        const hasPending = rec.items.some(item => {
-          const isApprover = (isGlobalAdmin && (!item.currentApprovingUnitId || item.currentApprovingUnitId === rootUnitId)) || 
-                             ((isAdmin || isUser) && authUser?.unitId === item.currentApprovingUnitId);
-          return isApprover && item.status === 'UNIT_PENDING';
-        });
+        const hasPending = rec.items.some(canApproveLeave);
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -394,14 +398,7 @@ const LeavesPage: React.FC = () => {
           rowSelection={isAdmin ? {
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys),
-            getCheckboxProps: (item: LeaveRequest) => {
-              const rootUnitId = unitsRes?.data?.find(u => !u.parentId)?.id;
-              const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
-              const isApprover = (isGlobalAdmin && (!item.currentApprovingUnitId || item.currentApprovingUnitId === rootUnitId)) || 
-                                 ((isAdmin || isUser) && authUser?.unitId === item.currentApprovingUnitId);
-              const canSelect = isApprover && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(item.status);
-              return { disabled: !canSelect };
-            },
+            getCheckboxProps: (item: LeaveRequest) => ({ disabled: !canApproveLeave(item) }),
           } : undefined}
           columns={[
             {
@@ -449,11 +446,7 @@ const LeavesPage: React.FC = () => {
               key: 'actions',
               width: 120,
               render: (_: any, item: LeaveRequest) => {
-                const rootUnitId = unitsRes?.data?.find(u => !u.parentId)?.id;
-                const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
-                const isApprover = (isGlobalAdmin && (!item.currentApprovingUnitId || item.currentApprovingUnitId === rootUnitId)) || 
-                                   ((isAdmin || isUser) && authUser?.unitId === item.currentApprovingUnitId);
-                const canApproveItem = isApprover && item.status === 'UNIT_PENDING';
+                const canApproveItem = canApproveLeave(item);
                 return (
                 <Space>
                   {canApproveItem && (

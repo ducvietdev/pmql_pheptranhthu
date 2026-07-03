@@ -43,7 +43,9 @@ const leaveStatusMeta: Record<LeaveRequestStatus, { label: string; color: string
   DRAFT: { label: 'Nháp', color: '#8c8c8c' },
   UNIT_PENDING: { label: 'Chờ đơn vị duyệt', color: '#faad14' },
   UNIT_APPROVED: { label: 'Đơn vị đã duyệt', color: '#2f54eb' },
-  APPROVED: { label: 'Đã duyệt', color: '#52c41a' },
+  PENDING_ADMIN_APPROVAL: { label: 'Chờ ADMIN duyệt', color: '#d48806' },
+  APPROVED: { label: 'Đã duyệt (chờ ký)', color: '#52c41a' },
+  SIGNED: { label: 'Đã ký hoàn tất', color: '#1677ff' },
   REJECTED: { label: 'Từ chối', color: '#ff4d4f' },
   CANCELLED: { label: 'Đã hủy', color: '#bfbfbf' },
 };

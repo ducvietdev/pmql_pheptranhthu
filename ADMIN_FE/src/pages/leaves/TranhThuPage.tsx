@@ -68,7 +68,9 @@ const STATUS_LABEL: Record<LeaveRequestStatus, string> = {
   DRAFT: 'Nháp',
   UNIT_PENDING: 'Chờ duyệt',
   UNIT_APPROVED: 'Đã duyệt ĐV',
-  APPROVED: 'Đã duyệt',
+  PENDING_ADMIN_APPROVAL: 'Chờ ADMIN duyệt',
+  APPROVED: 'Đã duyệt (chờ ký)',
+  SIGNED: 'Đã ký hoàn tất',
   REJECTED: 'Từ chối',
   CANCELLED: 'Đã hủy',
 };
@@ -77,10 +79,14 @@ const STATUS_COLOR: Record<LeaveRequestStatus, string> = {
   DRAFT: 'default',
   UNIT_PENDING: 'processing',
   UNIT_APPROVED: 'cyan',
+  PENDING_ADMIN_APPROVAL: 'gold',
   APPROVED: 'success',
+  SIGNED: 'blue',
   REJECTED: 'error',
   CANCELLED: 'default',
 };
+
+const canPrintLeaveRequest = (rec: LeaveRequest) => rec.status === 'APPROVED' || rec.status === 'SIGNED';
 
 interface SoldierTranhThuRow {
   soldier: Soldier;
@@ -99,6 +105,11 @@ const TranhThuPage: React.FC = () => {
   const isAnyAdmin = isGlobalAdmin || isUnitAdmin;
   const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
   const isUser = roles.includes('USER');
+
+  // Cấp trên trực tiếp duyệt khi đơn ở cấp đơn vị; ADMIN chỉ duyệt khi đã qua hết các cấp đơn vị
+  const canApproveLeave = (rec: LeaveRequest) =>
+    (isGlobalAdmin && rec.status === 'PENDING_ADMIN_APPROVAL') ||
+    (isUnitAdmin && authUser?.unitId === rec.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status));
 
   const [selectedUnit, setSelectedUnit] = useState<string | undefined>();
   const [statusFilter, setStatusFilter] = useState<LeaveRequestStatus | undefined>();
@@ -121,8 +132,6 @@ const TranhThuPage: React.FC = () => {
   const userUnit = unitsData?.data?.find(u => u.id === authUser?.unitId);
   const isLevel2 = userUnit?.level === 2;
   const isLevel3 = userUnit?.level === 3;
-
-  const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
 
   const { data: leaveTypesData } = useQuery({
     queryKey: ['leave-types', 'tranh-thu'],
@@ -164,17 +173,7 @@ const TranhThuPage: React.FC = () => {
 
 
   // Danh sách đơn cần duyệt cho tab phê duyệt
-  const pendingRequests = leaveRequests.filter(lr => {
-    // Có quyền duyệt nếu:
-    // 1. Là Global Admin và đơn đang chờ duyệt ở cấp cao nhất (hoặc chưa có unit duyệt)
-    // 2. Đơn vị đang chờ duyệt khớp với đơn vị của người dùng
-    const canApprove = (isGlobalAdmin && (!lr.currentApprovingUnitId || lr.currentApprovingUnitId === rootUnitId)) || 
-                       (isUnitAdmin && authUser?.unitId === lr.currentApprovingUnitId);
-    
-    // Hiện thị đơn ở trạng thái UNIT_PENDING (đang chờ đơn vị này duyệt)
-    // Hoặc UNIT_APPROVED (đã được cấp dưới duyệt, đang chờ cấp trên duyệt - đối với cấp cao hơn)
-    return canApprove && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(lr.status);
-  });
+  const pendingRequests = leaveRequests.filter(canApproveLeave);
 
   const [activeTab, setActiveTab] = useState<string>((isAnyAdmin || pendingRequests.length > 0) ? 'APPROVE' : 'LIST');
   const [selectedSoldierIds, setSelectedSoldierIds] = useState<string[]>([]);
@@ -335,6 +334,16 @@ const TranhThuPage: React.FC = () => {
   const handleReject = async (id: string) => {
     setRejectId(id);
     setRejectReason('');
+  };
+
+  const handleSign = async (id: string) => {
+    try {
+      await leaveRequestsApi.sign(id, {});
+      message.success('Đã xác nhận thủ trưởng ký');
+      refresh();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Xác nhận ký thất bại');
+    }
   };
 
   const handleExportWord = async (id: string) => {
@@ -542,10 +551,8 @@ const TranhThuPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: LeaveRequest) => {
-        const isApprover = (isGlobalAdmin && (!rec.currentApprovingUnitId || rec.currentApprovingUnitId === rootUnitId)) || 
-                           (isUnitAdmin && authUser?.unitId === rec.currentApprovingUnitId);
-        // Có thể duyệt nếu đang chờ đơn vị này (UNIT_PENDING) hoặc đã qua cấp dưới (UNIT_APPROVED)
-        const canApprove = isApprover && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
+        const canApprove = canApproveLeave(rec);
+        const canPrint = canPrintLeaveRequest(rec);
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -601,19 +608,21 @@ const TranhThuPage: React.FC = () => {
             )}
 
 
-            <Tooltip title="Xuất Word">
+            <Tooltip title={canPrint ? 'Xuất Word' : 'Chỉ in được sau khi ADMIN phê duyệt'}>
               <Button
                 size="small"
                 shape="circle"
+                disabled={!canPrint}
                 style={{ ...actionBtnStyle, borderColor: '#108ee9' }}
                 icon={<FileWordOutlined style={{ fontSize: 16, color: '#108ee9' }} />}
                 onClick={() => handleExportWord(rec.id)}
               />
             </Tooltip>
-            <Tooltip title="Xuất Excel">
+            <Tooltip title={canPrint ? 'Xuất Excel' : 'Chỉ in được sau khi ADMIN phê duyệt'}>
               <Button
                 size="small"
                 shape="circle"
+                disabled={!canPrint}
                 style={{ ...actionBtnStyle, borderColor: '#00a854' }}
                 icon={<FileExcelOutlined style={{ fontSize: 16, color: '#00a854' }} />}
                 onClick={() => handleExportExcelSingle(rec.id)}
@@ -826,7 +835,7 @@ const TranhThuPage: React.FC = () => {
           selectedRowKeys,
           onChange: (keys) => setSelectedRowKeys(keys),
           getCheckboxProps: (rec: LeaveRequest) => ({
-            disabled: !((isGlobalAdmin || (isUnitAdmin && authUser?.unitId === rec.currentApprovingUnitId)) && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status))
+            disabled: !canApproveLeave(rec),
           })
         } : undefined}
       />
@@ -899,16 +908,21 @@ const TranhThuPage: React.FC = () => {
 
             <Card size="small" title="Tiến trình phê duyệt" bordered={false} style={{ background: '#fafafa' }}>
               <Timeline
-                items={(selectedRequest.approvalHistory || []).map((step) => ({
-                  color: step.action === 'APPROVED' ? 'green' : 'red',
-                  children: (
-                    <>
-                      <div style={{ fontWeight: 600 }}>{step.unitName} - {step.action === 'APPROVED' ? 'Đã duyệt' : 'Từ chối'}</div>
-                      <div style={{ fontSize: 12, color: 'gray' }}>{dayjs(step.approvedAt).format('HH:mm DD/MM/YYYY')}</div>
-                      {step.notes && <div>Ghi chú: {step.notes}</div>}
-                    </>
-                  )
-                }))}
+                items={(selectedRequest.approvalHistory || []).map((step) => {
+                  const isApproved = step.action === 'APPROVED' || step.action === 'UNIT_APPROVED';
+                  return {
+                    color: isApproved ? 'green' : 'red',
+                    children: (
+                      <>
+                        <div style={{ fontWeight: 600 }}>
+                          {step.unitName || 'ADMIN'} - {isApproved ? 'Đã duyệt' : 'Từ chối'}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'gray' }}>{dayjs(step.approvedAt).format('HH:mm DD/MM/YYYY')}</div>
+                        {step.notes && <div>Ghi chú: {step.notes}</div>}
+                      </>
+                    ),
+                  };
+                })}
               />
               {(!selectedRequest.approvalHistory || selectedRequest.approvalHistory.length === 0) && (
                 <Text type="secondary">Chưa có lịch sử phê duyệt</Text>
@@ -916,11 +930,7 @@ const TranhThuPage: React.FC = () => {
             </Card>
 
             {(() => {
-              const isGlobalAdmin = authUser?.roles?.includes('SUPER_ADMIN') || (authUser?.roles?.includes('ADMIN') && !authUser?.unitId);
-              const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
-              const isApproverDetail = (isGlobalAdmin && (!selectedRequest.currentApprovingUnitId || selectedRequest.currentApprovingUnitId === rootUnitId)) || 
-                                       (isAnyAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId);
-              const canApproveDetail = isApproverDetail && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(selectedRequest.status);
+              const canApproveDetail = canApproveLeave(selectedRequest);
               return (
               <Space>
                 {canApproveDetail && (
@@ -929,13 +939,16 @@ const TranhThuPage: React.FC = () => {
                     <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
                   </>
                 )}
+                {isAdmin && selectedRequest.status === 'APPROVED' && (
+                  <Button onClick={() => handleSign(selectedRequest.id)}>Xác nhận thủ trưởng đã ký</Button>
+                )}
               </Space>
               );
             })()}
 
             <Space>
-              <Button icon={<FileWordOutlined />} onClick={() => handleExportWord(selectedRequest.id)}>Xuất Word</Button>
-              <Button icon={<FileExcelOutlined />} onClick={() => handleExportExcelSingle(selectedRequest.id)}>Xuất Excel</Button>
+              <Button icon={<FileWordOutlined />} disabled={!canPrintLeaveRequest(selectedRequest)} onClick={() => handleExportWord(selectedRequest.id)}>Xuất Word</Button>
+              <Button icon={<FileExcelOutlined />} disabled={!canPrintLeaveRequest(selectedRequest)} onClick={() => handleExportExcelSingle(selectedRequest.id)}>Xuất Excel</Button>
             </Space>
           </Space>
         )}

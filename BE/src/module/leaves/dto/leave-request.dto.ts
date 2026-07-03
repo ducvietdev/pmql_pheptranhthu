@@ -158,6 +158,12 @@ export class UnitApproveLeaveRequestDto {
   approvalNotes?: string;
 }
 
+export class SignLeaveRequestDto {
+  @IsOptional()
+  @IsString()
+  signedBy?: string;
+}
+
 import { Type } from 'class-transformer';
 import { ValidateNested } from 'class-validator';
 

@@ -53,6 +53,10 @@ export interface UnitApproveLeaveRequestPayload {
   approvalNotes?: string;
 }
 
+export interface SignLeaveRequestPayload {
+  signedBy?: string;
+}
+
 // ─────── Leave Balance DTOs ────────
 export interface CreateLeaveBalancePayload {
   userId: string;
@@ -94,6 +98,9 @@ export const leaveRequestsApi = {
 
   reject: (id: string, data: RejectLeaveRequestPayload) =>
     apiClient.post<LeaveRequest>(`/leaves/requests/${id}/reject`, data),
+
+  sign: (id: string, data: SignLeaveRequestPayload = {}) =>
+    apiClient.post<LeaveRequest>(`/leaves/requests/${id}/sign`, data),
 
   batchApprove: (ids: string[], notes?: string) =>
     apiClient.post<LeaveRequest[]>('/leaves/requests/batch-approve', { ids, approvalNotes: notes }),
