@@ -60,7 +60,16 @@ const AdminUnitScheduleView: React.FC<Props> = ({ dutyPeriodId, period }) => {
   });
   const schedules: UnitDutySchedule[] = schedulesData?.data ?? [];
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ['unit-duty-schedules', dutyPeriodId] });
+  const { data: allAssignmentsData } = useQuery({
+    queryKey: ['admin-all-assignments', dutyPeriodId],
+    queryFn: () => dutyPeriodsApi.getAssignments(dutyPeriodId!),
+    enabled: !!dutyPeriodId,
+  });
+  const allAssignments: DutyAssignment[] = allAssignmentsData?.data ?? [];
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['unit-duty-schedules', dutyPeriodId] });
+  };
 
   // Group schedules by unit
   const byUnit = useMemo(() => {
@@ -150,7 +159,7 @@ const AdminUnitScheduleView: React.FC<Props> = ({ dutyPeriodId, period }) => {
     }
   };
 
-  // Logic for Admin Assignment Modal
+  // Logic for Admin Assignment Modal (Commander/Directive)
   const { data: allSoldiersData } = useQuery({
     queryKey: ['all-soldiers', selectedUnitId],
     queryFn: () => soldiersApi.list({ unitId: selectedUnitId, pageSize: 500 }),
@@ -158,52 +167,41 @@ const AdminUnitScheduleView: React.FC<Props> = ({ dutyPeriodId, period }) => {
   });
   const allSoldiers: Soldier[] = allSoldiersData?.data?.data ?? [];
 
-  const { data: existingAssignData } = useQuery({
-    queryKey: ['admin-duty-assignments', dutyPeriodId, selectedDate?.format?.('YYYY-MM-DD'), selectedUnitId],
-    queryFn: () => dutyPeriodsApi.getAssignments(dutyPeriodId!, selectedUnitId),
-    enabled: adminAssignModal && !!dutyPeriodId && !!selectedDate && !!selectedUnitId,
-  });
-  const existingAssignments: DutyAssignment[] = existingAssignData?.data ?? [];
-
   const openAdminAssign = (unitId: string) => {
+    const unitSchedules = byUnit.get(unitId)?.daily || [];
     adminAssignForm.resetFields();
-    adminAssignForm.setFieldsValue({ unitId });
+    adminAssignForm.setFieldsValue({ 
+      unitId, 
+      date: dayjs(period?.startDate),
+      dutyPercentage: byUnit.get(unitId)?.general?.dutyPercentage || 50
+    });
     setAdminAssignModal(true);
   };
 
   const handleSaveAdminAssign = async () => {
     try {
       const values = await adminAssignForm.validateFields();
-      const date: string = values.date.format('YYYY-MM-DD');
-      const soldierIds: string[] = values.soldierIds ?? [];
-      const unitId: string = values.unitId;
-
-      const currentForDate = existingAssignments.filter(
-        a => dayjs(a.date).format('YYYY-MM-DD') === date
-      );
-      const currentIds = currentForDate.map(a => a.soldierId);
-
-      const toAdd = soldierIds.filter(id => !currentIds.includes(id));
-      const toRemove = currentForDate.filter(a => !soldierIds.includes(a.soldierId));
+      const soldier = allSoldiers.find(s => s.id === values.commanderId);
+      
+      const payload: BatchUnitDutySchedulePayload = {
+        date: values.date.format('YYYY-MM-DD'),
+        items: [{
+          unitId: values.unitId,
+          dutyPercentage: byUnit.get(values.unitId)?.general?.dutyPercentage || 50,
+          commanderId: values.commanderId,
+          commanderName: soldier?.fullName || '',
+          notes: values.notes || '',
+        }],
+      };
 
       setAdminAssignLoading(true);
-      await Promise.all([
-        ...toAdd.map(sid =>
-          dutyPeriodsApi.createAssignment(dutyPeriodId!, {
-            unitId,
-            soldierId: sid,
-            date,
-            notes: values.notes || undefined,
-          })
-        ),
-        ...toRemove.map(a => dutyPeriodsApi.deleteAssignment(a.id)),
-      ]);
+      await dutyPeriodsApi.batchUnitSchedules(dutyPeriodId!, payload);
 
-      message.success(`Đã cập nhật phân công ngày ${values.date.format('DD/MM/YYYY')}`);
+      message.success(`Đã lưu chỉ định trực ngày ${values.date.format('DD/MM/YYYY')}`);
       setAdminAssignModal(false);
       refresh();
     } catch (err: any) {
-      message.error(err?.response?.data?.message || 'Lưu phân công thất bại');
+      message.error(err?.response?.data?.message || 'Lưu chỉ định thất bại');
     } finally {
       setAdminAssignLoading(false);
     }
@@ -239,14 +237,17 @@ const AdminUnitScheduleView: React.FC<Props> = ({ dutyPeriodId, period }) => {
       title: 'Phân công đặc biệt (theo ngày)',
       key: 'special',
       render: (_: any, u: Unit) => {
-        const daily = byUnit.get(u.id)?.daily || [];
-        if (daily.length === 0) return <Text type="secondary" style={{ fontSize: 12 }}>Không có</Text>;
+        const dailySchedules = byUnit.get(u.id)?.daily || [];
+        
+        if (dailySchedules.length === 0) 
+          return <Text type="secondary" style={{ fontSize: 12 }}>Không có</Text>;
+          
         return (
           <Space wrap size={4}>
-            {daily.map(s => (
+            {dailySchedules.map(s => (
               <Tag 
                 key={s.id} 
-                color="blue" 
+                color="orange" 
                 closable 
                 onClose={(e) => { e.preventDefault(); handleDelete(s.id); }}
                 style={{ cursor: 'default' }}
@@ -336,17 +337,29 @@ const AdminUnitScheduleView: React.FC<Props> = ({ dutyPeriodId, period }) => {
       {/* Admin: Phân công quân nhân theo ngày */}
       <Modal
         open={adminAssignModal}
-        title={`Phân công quân nhân trực: ${units.find(u => u.id === selectedUnitId)?.name}`}
+        title={
+          <Space>
+            <UserAddOutlined style={{ color: '#fa8c16' }} />
+            <span>Chỉ định Chỉ huy/Cán bộ trực: {units.find(u => u.id === selectedUnitId)?.name}</span>
+          </Space>
+        }
         onCancel={() => setAdminAssignModal(false)}
         destroyOnClose
-        width={560}
+        width={500}
         footer={[
           <Button key="cancel" onClick={() => setAdminAssignModal(false)}>Hủy</Button>,
-          <Button key="ok" type="primary" loading={adminAssignLoading} onClick={handleSaveAdminAssign}>
-            Lưu phân công
+          <Button key="ok" type="primary" loading={adminAssignLoading} onClick={handleSaveAdminAssign} style={{ backgroundColor: '#fa8c16', borderColor: '#fa8c16' }}>
+            Lưu chỉ định
           </Button>,
         ]}
       >
+        <Alert 
+          message="Lưu ý cho đơn vị cấp dưới"
+          description="Sử dụng chức năng này để chỉ định Cán bộ/Chỉ huy trực cho một ngày cụ thể."
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+        />
         <Form form={adminAssignForm} layout="vertical">
           <Form.Item name="unitId" hidden><Input /></Form.Item>
           
@@ -367,17 +380,15 @@ const AdminUnitScheduleView: React.FC<Props> = ({ dutyPeriodId, period }) => {
           </Row>
 
           <Form.Item
-            name="soldierIds"
-            label="Chọn quân nhân trực"
-            extra={`${allSoldiers.length} quân nhân trong đơn vị`}
+            name="commanderId"
+            label="Chỉ định Chỉ huy trực / Cán bộ trực chính"
           >
             <Select
-              mode="multiple"
               placeholder="Chọn quân nhân..."
               style={{ width: '100%' }}
               optionFilterProp="label"
               allowClear
-              loading={loadingSoldiers}
+              showSearch
             >
               {allSoldiers.map(s => (
                 <Select.Option key={s.id} value={s.id} label={`${s.fullName} ${s.rank?.name || ''}`}>
@@ -392,8 +403,8 @@ const AdminUnitScheduleView: React.FC<Props> = ({ dutyPeriodId, period }) => {
             </Select>
           </Form.Item>
 
-          <Form.Item name="notes" label="Ghi chú (tùy chọn)">
-            <Input.TextArea rows={2} placeholder="VD: Chỉ huy trực cố định, đi công tác..." />
+          <Form.Item name="notes" label="Ghi chú / Lưu ý cho cấp dưới">
+            <Input.TextArea rows={3} placeholder="VD: Ngày này yêu cầu đồng chí A trực chỉ huy, các đơn vị khác phối hợp..." />
           </Form.Item>
         </Form>
       </Modal>

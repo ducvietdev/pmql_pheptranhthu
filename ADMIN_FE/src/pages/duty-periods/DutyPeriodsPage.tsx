@@ -175,9 +175,21 @@ const DutyPeriodsPage: React.FC = () => {
       title: 'Trạng thái',
       dataIndex: 'status',
       key: 'status',
-      render: (status: DutyPeriodStatus) => (
-        <Tag color={STATUS_COLOR[status]}>{STATUS_LABEL[status]}</Tag>
-      ),
+      render: (status: DutyPeriodStatus, rec: DutyPeriod) => {
+        const isPast = dayjs(rec.endDate).endOf('day').isBefore(dayjs());
+        const displayStatus = isPast && (status === 'UPCOMING' || status === 'ACTIVE') ? 'COMPLETED' : status;
+        
+        return (
+          <Space>
+            <Tag color={STATUS_COLOR[displayStatus]}>{STATUS_LABEL[displayStatus]}</Tag>
+            {isPast && status !== 'COMPLETED' && status !== 'CANCELLED' && (
+              <Tooltip title="Đợt trực đã quá ngày kết thúc">
+                <Badge status="warning" text="Quá hạn" />
+              </Tooltip>
+            )}
+          </Space>
+        );
+      },
     },
     {
       title: 'Thao tác',

@@ -79,7 +79,7 @@ export class LeavesService {
       .where('lr.id = :id', { id });
 
     const roles: string[] = requester?.roles ?? [];
-    const isSuperAdmin = roles.includes('SUPER_ADMIN');
+    const isSuperAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !requester?.unitId);
 
     if (!isSuperAdmin) {
       if (requester?.unitId) {
@@ -182,6 +182,15 @@ export class LeavesService {
       }
     }
 
+    // Luôn ưu tiên gán đơn vị cha làm người duyệt đầu tiên nếu có (và cha không phải đơn vị gốc level 1)
+    let currentApprovingUnitId = targetUser.unitId;
+    if (targetUser.unit?.parentId) {
+      const parentUnit = await this.unitRepository.findOne({ where: { id: targetUser.unit.parentId } });
+      if (parentUnit && parentUnit.level > 1) {
+        currentApprovingUnitId = targetUser.unit.parentId;
+      }
+    }
+
     const leaveRequest = this.leaveRequestRepository.create(
       {
         ...createLeaveRequestDto,
@@ -191,7 +200,7 @@ export class LeavesService {
         status: LeaveRequestStatus.UNIT_PENDING,
         submittedUnitId: targetUser.unitId,
         submittedUnitLevel: targetUser.unit?.level,
-        currentApprovingUnitId: targetUser.unitId,
+        currentApprovingUnitId,
         approvalHistory: [],
       },
     );
@@ -240,6 +249,15 @@ export class LeavesService {
         if (Number(item.leaveDays) > remaining) continue;
       }
 
+      // Luôn ưu tiên gán đơn vị cha làm người duyệt đầu tiên nếu có (và cha không phải đơn vị gốc level 1)
+      let currentApprovingUnitId = soldier.unitId;
+      if (soldier.unit?.parentId) {
+        const parentUnit = await this.unitRepository.findOne({ where: { id: soldier.unit.parentId } });
+        if (parentUnit && parentUnit.level > 1) {
+          currentApprovingUnitId = soldier.unit.parentId;
+        }
+      }
+
       const leaveRequest = this.leaveRequestRepository.create({
         soldierId: soldier.id,
         leaveTypeId: dto.leaveTypeId,
@@ -253,7 +271,7 @@ export class LeavesService {
         status: LeaveRequestStatus.UNIT_PENDING,
         submittedUnitId: soldier.unitId,
         submittedUnitLevel: soldier.unit?.level,
-        currentApprovingUnitId: soldier.unitId,
+        currentApprovingUnitId,
         approvalHistory: [],
       });
       results.push(await this.leaveRequestRepository.save(leaveRequest));
@@ -283,7 +301,7 @@ export class LeavesService {
       .leftJoinAndSelect('lr.leaveType', 'leaveType');
 
     const roles: string[] = requester?.roles ?? [];
-    const isSuperAdmin = roles.includes('SUPER_ADMIN');
+    const isSuperAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !requester?.unitId);
     if (!isSuperAdmin) {
       if (requester?.unitId) {
         const unitIds = await this.getAccessibleUnitIds(requester.unitId);
@@ -364,28 +382,25 @@ export class LeavesService {
   ) {
     const existing = await this.findLeaveRequestInScope(id, requester);
     if (!existing) {
-      throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
+      throw new NotFoundException('Không tìm thấy đơn đăng ký hoặc bạn không có quyền truy cập đơn này.');
     }
 
     if (existing.status !== LeaveRequestStatus.UNIT_PENDING && existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
-      throw new BadRequestException('Đơn nghỉ không ở trạng thái chờ duyệt');
+      throw new BadRequestException('Đơn hiện không ở trạng thái có thể phê duyệt.');
     }
 
     const currentUnitId = existing.currentApprovingUnitId;
     if (!currentUnitId) {
-      throw new BadRequestException('Đơn nghỉ đã thõa mãn điều kiện duyệt');
+      throw new BadRequestException('Đơn này đã hoàn tất quy trình phê duyệt tại đơn vị.');
     }
 
-    const roles: string[] = requester?.roles ?? [];
-    const isSuperAdmin = roles.includes('SUPER_ADMIN');
-    const isAdmin = roles.includes('ADMIN') || isSuperAdmin;
-
-    if (!isAdmin) {
-      throw new ForbiddenException('Chỉ tài khoản quản lý đơn vị mới có quyền duyệt/từ chối đơn.');
-    }
-
-    if (requester?.unitId !== currentUnitId) {
-      throw new ForbiddenException('Bạn không thuộc đơn vị đang được yêu cầu duyệt đơn này.');
+    const isSuperAdmin = requester?.roles?.includes('SUPER_ADMIN') || (requester?.roles?.includes('ADMIN') && !requester?.unitId);
+    if (!isSuperAdmin) {
+      // Chỉ cho phép đơn vị đang được giao quyền phê duyệt xử lý
+      if (!currentUnitId || requester?.unitId !== currentUnitId) {
+        console.log(`Forbidden: Requester unit ${requester?.unitId} is not the Current Approving unit ${currentUnitId}`);
+        throw new ForbiddenException('Bạn không thuộc đơn vị đang được giao quyền phê duyệt đơn này.');
+      }
     }
 
     const currentUnit = await this.unitRepository.findOne({ where: { id: currentUnitId } });
@@ -396,15 +411,27 @@ export class LeavesService {
       approvedBy: approveLeaveRequestDto.approvedBy || requester?.id,
       approvedAt: new Date().toISOString(),
       notes: approveLeaveRequestDto.approvalNotes || '',
-      action: 'APPROVED'
+      action: isSuperAdmin ? 'APPROVED' : 'UNIT_APPROVED',
     });
 
-    let nextStatus = LeaveRequestStatus.UNIT_APPROVED;
-    let nextApprovingUnitId: string | null = currentUnitId || null; // Do not automatically forward
-
-    if (!currentUnit?.parentId) {
+    let nextStatus: LeaveRequestStatus;
+    let nextApprovingUnitId: string | null;
+    if (isSuperAdmin) {
+      // Phê duyệt cuối bởi ADMIN/SUPER_ADMIN
       nextStatus = LeaveRequestStatus.APPROVED;
-      nextApprovingUnitId = null; // No one else needs to approve if it's already root
+      nextApprovingUnitId = null;
+    } else {
+      // Đơn vị cấp dưới phê duyệt → chuyển quyền lên cấp trên (parentId) và đánh dấu đã phê duyệt tại cấp này
+      const parentUnitId = currentUnit?.parentId || null;
+      if (parentUnitId) {
+        // Còn cấp trên → giữ trạng thái UNIT_APPROVED và chuyển quyền cho cấp trên
+        nextStatus = LeaveRequestStatus.UNIT_APPROVED;
+        nextApprovingUnitId = parentUnitId;
+      } else {
+        // Không còn cấp trên → giữ nguyên đơn vị hiện tại
+        nextStatus = LeaveRequestStatus.UNIT_APPROVED;
+        nextApprovingUnitId = currentUnitId;
+      }
     }
 
     await this.leaveRequestRepository.update(id, {
@@ -430,26 +457,30 @@ export class LeavesService {
   async forwardLeaveRequest(id: string, requester: any) {
     const existing = await this.findLeaveRequestInScope(id, requester);
     if (!existing) {
-      throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
+      throw new NotFoundException('Không tìm thấy đơn hoặc không có quyền truy cập.');
     }
 
     if (existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
-      throw new BadRequestException('Đơn nghỉ phải được duyệt trước khi chuyển tiếp');
+      throw new BadRequestException('Đơn phải được phê duyệt tại đơn vị trước khi chuyển tiếp lên cấp trên.');
     }
 
     const currentUnitId = existing.currentApprovingUnitId;
     if (!currentUnitId) {
-      throw new BadRequestException('Không tìm thấy đơn vị xử lý hiện tại');
+      throw new BadRequestException('Không tìm thấy đơn vị xử lý hiện tại.');
     }
-    if (requester?.unitId !== currentUnitId) {
-      throw new ForbiddenException('Bạn không thuộc đơn vị đang xử lý đơn này.');
+
+    const isSuperAdmin = requester?.roles?.includes('SUPER_ADMIN') || (requester?.roles?.includes('ADMIN') && !requester?.unitId);
+    if (!isSuperAdmin) {
+      if (!currentUnitId || requester?.unitId !== currentUnitId) {
+        throw new ForbiddenException('Đơn này đang chờ xử lý tại đơn vị khác.');
+      }
     }
 
     const currentUnit = await this.unitRepository.findOne({ where: { id: currentUnitId } });
     const nextApprovingUnitId = currentUnit?.parentId || null;
 
     if (!nextApprovingUnitId) {
-      throw new BadRequestException('Đã ở cấp cao nhất, không thể chuyển tiếp');
+      throw new BadRequestException('Đơn đã ở cấp cao nhất, không thể chuyển tiếp thêm.');
     }
 
     const history = existing.approvalHistory || [];
@@ -491,24 +522,19 @@ export class LeavesService {
   ) {
     const existing = await this.findLeaveRequestInScope(id, requester);
     if (!existing) {
-      throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
+      throw new NotFoundException('Không tìm thấy đơn hoặc không có quyền truy cập.');
     }
 
     if (existing.status !== LeaveRequestStatus.UNIT_PENDING && existing.status !== LeaveRequestStatus.UNIT_APPROVED) {
-      throw new BadRequestException('Đơn nghỉ không ở trạng thái chờ duyệt');
+      throw new BadRequestException('Đơn hiện không ở trạng thái có thể từ chối.');
     }
 
     const currentUnitId = existing.currentApprovingUnitId;
-    const roles: string[] = requester?.roles ?? [];
-    const isSuperAdmin = roles.includes('SUPER_ADMIN');
-    const isAdmin = roles.includes('ADMIN') || isSuperAdmin;
-
-    if (!isAdmin) {
-      throw new ForbiddenException('Chỉ tài khoản quản lý đơn vị mới có quyền duyệt/từ chối đơn.');
-    }
-
-    if (requester?.unitId !== currentUnitId) {
-      throw new ForbiddenException('Bạn không thuộc đơn vị đang được yêu cầu duyệt đơn này.');
+    const isSuperAdmin = requester?.roles?.includes('SUPER_ADMIN') || (requester?.roles?.includes('ADMIN') && !requester?.unitId);
+    if (!isSuperAdmin) {
+      if (!currentUnitId || requester?.unitId !== currentUnitId) {
+        throw new ForbiddenException('Bạn không thuộc đơn vị đang được quyền xử lý đơn này.');
+      }
     }
 
     const history = existing.approvalHistory || [];
@@ -568,7 +594,7 @@ export class LeavesService {
   async removeLeaveRequest(id: string, requester: any) {
     const existing = await this.findLeaveRequestInScope(id, requester);
     if (!existing) {
-      throw new NotFoundException('Không tìm thấy đơn nghỉ hoặc không có quyền truy cập');
+      throw new NotFoundException('Không tìm thấy đơn hoặc không có quyền xóa.');
     }
     return await this.leaveRequestRepository.delete(id);
   }
@@ -643,6 +669,85 @@ export class LeavesService {
       }],
     });
     
+    return await Packer.toBuffer(doc);
+  }
+
+  async batchExportWord(ids: string[], requester: any): Promise<Buffer> {
+    const query = this.leaveRequestRepository
+      .createQueryBuilder('lr')
+      .leftJoinAndSelect('lr.soldier', 'soldier')
+      .leftJoinAndSelect('soldier.unit', 'unit')
+      .leftJoinAndSelect('soldier.rank', 'rank')
+      .leftJoinAndSelect('lr.user', 'user')
+      .leftJoinAndSelect('user.unit', 'uUnit')
+      .leftJoinAndSelect('user.rank', 'uRank')
+      .leftJoinAndSelect('lr.leaveType', 'leaveType')
+      .where('lr.id IN (:...ids)', { ids });
+
+    const requests = await query.getMany();
+    if (requests.length === 0) throw new NotFoundException('Không tìm thấy đơn nghỉ nào');
+
+    // Create a table-based document for signing
+    const { Table, TableRow, TableCell, WidthType, BorderStyle } = require('docx');
+    
+    const rows = [
+      new TableRow({
+        children: [
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'STT', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 5, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Họ và tên', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 25, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Cấp bậc', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 10, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Đơn vị', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 15, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Thời gian nghỉ', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 25, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Lý do/Ghi chú', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 20, type: WidthType.PERCENTAGE } }),
+        ],
+      }),
+    ];
+
+    requests.forEach((req, index) => {
+      const soldier = req.soldier;
+      const user = req.user;
+      const fullName = soldier?.fullName || (user ? `${user.lastName || ''} ${user.firstName || ''}`.trim() : '');
+      const rank = soldier?.rank?.name || user?.rank?.name || '';
+      const unit = soldier?.unit?.name || user?.unit?.name || '';
+      const period = `${require('dayjs')(req.startDate).format('DD/MM/YY')} - ${require('dayjs')(req.endDate).format('DD/MM/YY')}`;
+
+      rows.push(new TableRow({
+        children: [
+          new TableCell({ children: [new Paragraph({ text: (index + 1).toString(), alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: fullName })] }),
+          new TableCell({ children: [new Paragraph({ text: rank, alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: unit, alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: period, alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: req.reason || req.notes || '' })] }),
+        ],
+      }));
+    });
+
+    const doc = new Document({
+      sections: [{
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [new TextRun({ text: 'DANH SÁCH QUÂN NHÂN ĐĂNG KÝ NGHỈ', bold: true, size: 28 })],
+          }),
+          new Paragraph({ text: '' }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows,
+          }),
+          new Paragraph({ text: '' }),
+          new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            children: [new TextRun({ text: `Ngày .... tháng .... năm 20...`, italics: true })],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            children: [new TextRun({ text: 'THỦ TRƯỞNG ĐƠN VỊ', bold: true })],
+          }),
+        ],
+      }],
+    });
+
     return await Packer.toBuffer(doc);
   }
 

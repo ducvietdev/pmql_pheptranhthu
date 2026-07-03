@@ -90,7 +90,8 @@ const LeavesPage: React.FC = () => {
   const [batchRejectIds, setBatchRejectIds] = React.useState<string[]>([]);
 
   const roles = authUser?.roles ?? [];
-  const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
+  const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN') || roles.includes('SUB_ADMIN');
+  const isUser = roles.includes('USER');
 
   const { data: leavesRes, isLoading } = useQuery({
     queryKey: ['leave-requests', statusFilter, dateRange],
@@ -198,16 +199,7 @@ const LeavesPage: React.FC = () => {
     }
   };
 
-  const handleBatchForward = async (ids: string[]) => {
-    try {
-      await leaveRequestsApi.batchForward(ids);
-      message.success(`Đã chuyển tiếp ${ids.length} đơn lên cấp trên`);
-      setDetailOpen(false);
-      await refresh();
-    } catch (error: any) {
-      message.error(error?.response?.data?.message || 'Chuyển tiếp thất bại');
-    }
-  };
+
 
   const handleBatchReject = async (ids: string[], reason?: string) => {
     try {
@@ -263,8 +255,13 @@ const LeavesPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: GroupedLeave) => {
-        const hasPending = rec.items.some(item => isAdmin && authUser?.unitId === item.currentApprovingUnitId && item.status === 'UNIT_PENDING');
-        const hasApprovedToForward = rec.items.some(item => isAdmin && authUser?.unitId === item.currentApprovingUnitId && item.status === 'UNIT_APPROVED');
+        const rootUnitId = unitsRes?.data?.find(u => !u.parentId)?.id;
+        const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
+        const hasPending = rec.items.some(item => {
+          const isApprover = (isGlobalAdmin && (!item.currentApprovingUnitId || item.currentApprovingUnitId === rootUnitId)) || 
+                             ((isAdmin || isUser) && authUser?.unitId === item.currentApprovingUnitId);
+          return isApprover && item.status === 'UNIT_PENDING';
+        });
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -312,22 +309,7 @@ const LeavesPage: React.FC = () => {
                 </Tooltip>
               </>
             )}
-            {hasApprovedToForward && (
-              <Tooltip title="Chuyển lên cấp trên toàn bộ">
-                <Popconfirm
-                  title="Chuyển tất cả đơn đã duyệt lên cấp trên?"
-                  onConfirm={() => handleBatchForward(rec.items.filter(i => i.status === 'UNIT_APPROVED').map(i => i.id))}
-                  okText="Chuyển"
-                  cancelText="Hủy"
-                >
-                  <Button
-                    shape="circle"
-                    style={{ ...actionBtnStyle, borderColor: '#722ed1' }}
-                    icon={<ArrowUpOutlined style={{ fontSize: 16, color: '#722ed1' }} />}
-                  />
-                </Popconfirm>
-              </Tooltip>
-            )}
+
           </Space>
         );
       },
@@ -400,13 +382,7 @@ const LeavesPage: React.FC = () => {
               >
                 Phê duyệt {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length})` : 'đã chọn'}
               </Button>
-              <Button 
-                style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }}
-                disabled={selectedRowKeys.length === 0}
-                onClick={() => handleBatchForward(selectedRowKeys.map(k => k.toString()))}
-              >
-                Chuyển lên cấp trên {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length})` : 'đã chọn'}
-              </Button>
+
             </React.Fragment>
           )
         ]}
@@ -419,7 +395,11 @@ const LeavesPage: React.FC = () => {
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys),
             getCheckboxProps: (item: LeaveRequest) => {
-              const canSelect = isAdmin && authUser?.unitId === item.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(item.status);
+              const rootUnitId = unitsRes?.data?.find(u => !u.parentId)?.id;
+              const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
+              const isApprover = (isGlobalAdmin && (!item.currentApprovingUnitId || item.currentApprovingUnitId === rootUnitId)) || 
+                                 ((isAdmin || isUser) && authUser?.unitId === item.currentApprovingUnitId);
+              const canSelect = isApprover && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(item.status);
               return { disabled: !canSelect };
             },
           } : undefined}
@@ -469,8 +449,11 @@ const LeavesPage: React.FC = () => {
               key: 'actions',
               width: 120,
               render: (_: any, item: LeaveRequest) => {
-                const canApproveItem = isAdmin && authUser?.unitId === item.currentApprovingUnitId && item.status === 'UNIT_PENDING';
-                const canForwardItem = isAdmin && authUser?.unitId === item.currentApprovingUnitId && item.status === 'UNIT_APPROVED';
+                const rootUnitId = unitsRes?.data?.find(u => !u.parentId)?.id;
+                const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
+                const isApprover = (isGlobalAdmin && (!item.currentApprovingUnitId || item.currentApprovingUnitId === rootUnitId)) || 
+                                   ((isAdmin || isUser) && authUser?.unitId === item.currentApprovingUnitId);
+                const canApproveItem = isApprover && item.status === 'UNIT_PENDING';
                 return (
                 <Space>
                   {canApproveItem && (
@@ -496,16 +479,7 @@ const LeavesPage: React.FC = () => {
                       </Tooltip>
                     </>
                   )}
-                  {canForwardItem && (
-                    <Tooltip title="Chuyển lên cấp trên">
-                      <Button 
-                        shape="circle"
-                        style={{ ...actionBtnStyle, borderColor: '#722ed1' }}
-                        icon={<ArrowUpOutlined style={{ fontSize: 16, color: '#722ed1' }} />} 
-                        onClick={() => handleBatchForward([item.id])}
-                      />
-                    </Tooltip>
-                  )}
+
                 </Space>
               )}
             }

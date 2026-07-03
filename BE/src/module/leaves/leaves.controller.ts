@@ -83,7 +83,7 @@ export class LeavesController {
   }
 
   @Put('requests/:id')
-  @Roles('USER')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
   updateLeaveRequest(
     @Param('id') id: string,
     @Body() updateLeaveRequestDto: UpdateLeaveRequestDto,
@@ -93,7 +93,7 @@ export class LeavesController {
   }
 
   @Post('requests/:id/unit-approve')
-  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'USER')
   unitApproveLeaveRequest(
     @Param('id') id: string,
     @Body() unitApproveLeaveRequestDto: UnitApproveLeaveRequestDto,
@@ -107,7 +107,7 @@ export class LeavesController {
   }
 
   @Post('requests/:id/approve')
-  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'USER')
   approveLeaveRequest(
     @Param('id') id: string,
     @Body() approveLeaveRequestDto: ApproveLeaveRequestDto,
@@ -117,7 +117,7 @@ export class LeavesController {
   }
 
   @Post('requests/:id/reject')
-  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'USER')
   rejectLeaveRequest(
     @Param('id') id: string,
     @Body() rejectLeaveRequestDto: RejectLeaveRequestDto,
@@ -127,7 +127,7 @@ export class LeavesController {
   }
 
   @Post('requests/batch-approve')
-  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'USER')
   batchApproveLeaveRequests(
     @Body() dto: BatchApproveLeaveRequestDto,
     @Request() req: any,
@@ -136,7 +136,7 @@ export class LeavesController {
   }
 
   @Post('requests/batch-reject')
-  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'USER')
   batchRejectLeaveRequests(
     @Body() dto: BatchRejectLeaveRequestDto,
     @Request() req: any,
@@ -145,7 +145,7 @@ export class LeavesController {
   }
 
   @Post('requests/batch-forward')
-  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'USER')
   batchForwardLeaveRequests(
     @Body() dto: BatchForwardLeaveRequestDto,
     @Request() req: any,
@@ -154,7 +154,7 @@ export class LeavesController {
   }
 
   @Post('requests/:id/forward')
-  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'USER')
   forwardLeaveRequest(
     @Param('id') id: string,
     @Request() req: any,
@@ -175,6 +175,17 @@ export class LeavesController {
     res.set({
       'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'Content-Disposition': `attachment; filename=DonXinNghi_${id}.docx`,
+    });
+    res.send(buffer);
+  }
+
+  @Post('requests/batch-export/word')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  async batchExportLeaveWord(@Body('ids') ids: string[], @Res() res: Response, @Request() req: any) {
+    const buffer = await this.leavesService.batchExportWord(ids, req.user);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'Content-Disposition': `attachment; filename=DanhSachNghi_${new Date().getTime()}.docx`,
     });
     res.send(buffer);
   }

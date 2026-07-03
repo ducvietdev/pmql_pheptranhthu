@@ -1,12 +1,13 @@
 import React from 'react';
-import { Alert, Button, Space, Tag, Typography, Tabs } from 'antd';
+import { Alert, Button, Space, Tag, Typography, Tabs, Select } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { dutyPeriodsApi } from '@/api/duty-periods.api';
+import { unitsApi } from '@/api/units.api';
 import { useAuthStore } from '@/stores/auth.store';
-import type { DutyPeriod, DutyPeriodStatus } from '@/types';
+import type { DutyPeriod, DutyPeriodStatus, Unit } from '@/types';
 import AdminUnitScheduleView from './AdminUnitScheduleView';
 import UserDutyScheduleView from './UserDutyScheduleView';
 
@@ -25,6 +26,20 @@ const DutySchedulePage: React.FC = () => {
   const user = useAuthStore(s => s.user);
   const roles: string[] = user?.roles ?? [];
   const isAdmin = roles.includes('SUPER_ADMIN') || roles.includes('SUPERADMIN') || roles.includes('ADMIN');
+  const [viewUnitId, setViewUnitId] = React.useState<string | undefined>(user?.unitId || undefined);
+
+  const { data: unitsData } = useQuery({
+    queryKey: ['units', 'accessible'],
+    queryFn: () => unitsApi.findAll(),
+    enabled: !isAdmin && !!user?.unitId,
+  });
+  const accessibleUnits: Unit[] = unitsData?.data ?? [];
+
+  React.useEffect(() => {
+    if (!isAdmin && user?.unitId && !viewUnitId) {
+      setViewUnitId(user.unitId || undefined);
+    }
+  }, [user?.unitId, isAdmin, viewUnitId]);
 
   const { data: periodData } = useQuery({
     queryKey: ['duty-period', dutyPeriodId],
@@ -53,6 +68,22 @@ const DutySchedulePage: React.FC = () => {
             </Tag>
           )}
         </Title>
+        {!isAdmin && accessibleUnits.length > 1 && (
+          <Select
+            style={{ width: 250 }}
+            value={viewUnitId}
+            onChange={setViewUnitId}
+            placeholder="Chọn đơn vị xem lịch..."
+            optionFilterProp="label"
+            showSearch
+          >
+            {accessibleUnits.map(u => (
+              <Select.Option key={u.id} value={u.id} label={u.name}>
+                {u.name} {u.id === user?.unitId ? '(Đơn vị của bạn)' : ''}
+              </Select.Option>
+            ))}
+          </Select>
+        )}
       </Space>
 
       {period && (
@@ -83,7 +114,7 @@ const DutySchedulePage: React.FC = () => {
           <UserDutyScheduleView
             dutyPeriodId={dutyPeriodId!}
             period={period}
-            userUnitId={user.unitId}
+            userUnitId={viewUnitId || user.unitId}
           />
         )
       )}

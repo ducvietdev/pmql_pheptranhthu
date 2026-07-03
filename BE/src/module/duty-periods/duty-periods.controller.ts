@@ -124,6 +124,17 @@ export class DutyPeriodsController {
     res.send(buffer);
   }
 
+  @Get(':id/assignments/export/word')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'USER')
+  async exportBatchAssignmentsWord(@Param('id') id: string, @Res() res: Response, @Request() req: any) {
+    const buffer = await this.service.exportBatchAssignmentsWord(id, req.user);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'Content-Disposition': `attachment; filename=DanhSachTruc_${id}.docx`,
+    });
+    res.send(buffer);
+  }
+
   // ──── DutyAssignment Endpoints ─────────────────────────────────────────────
 
   @Get(':id/assignments')

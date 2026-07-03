@@ -19,6 +19,10 @@ import {
   Popconfirm,
   Row,
   Col,
+  Form,
+  InputNumber,
+  Tabs,
+  Dropdown,
 } from 'antd';
 import {
   CheckCircleOutlined,
@@ -30,6 +34,8 @@ import {
   DeleteOutlined,
   CloseCircleOutlined,
   ArrowUpOutlined,
+  EditOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
@@ -88,27 +94,35 @@ const TranhThuPage: React.FC = () => {
   const qc = useQueryClient();
   const authUser = useAuthStore((s) => s.user);
   const roles = authUser?.roles ?? [];
+  const isGlobalAdmin = roles.includes('SUPER_ADMIN') || (roles.includes('ADMIN') && !authUser?.unitId);
+  const isUnitAdmin = !!authUser?.unitId;
+  const isAnyAdmin = isGlobalAdmin || isUnitAdmin;
   const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
   const isUser = roles.includes('USER');
 
   const [selectedUnit, setSelectedUnit] = useState<string | undefined>();
-  const [selectedSoldierIds, setSelectedSoldierIds] = useState<string[]>([]);
-  const [soldierRows, setSoldierRows] = useState<Record<string, SoldierTranhThuRow>>({});
-  const [submitting, setSubmitting] = useState(false);
-
-  const [detailVisible, setDetailVisible] = useState(false);
-  const [selectedRequest, setSelectedRequest] = useState<LeaveRequest | null>(null);
   const [statusFilter, setStatusFilter] = useState<LeaveRequestStatus | undefined>();
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [detailVisible, setDetailVisible] = useState(false);
+  const [selectedRequest, setSelectedRequest] = useState<LeaveRequest | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [rejectReason, setRejectReason] = useState<string>('');
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [batchRejectIds, setBatchRejectIds] = useState<string[]>([]);
+  const [editingRequest, setEditingRequest] = useState<LeaveRequest | null>(null);
+  const [editForm] = Form.useForm();
 
   const { data: unitsData } = useQuery({
     queryKey: ['units', 'tranh-thu'],
     queryFn: () => unitsApi.findAll(),
   });
+
+  const userUnit = unitsData?.data?.find(u => u.id === authUser?.unitId);
+  const isLevel2 = userUnit?.level === 2;
+  const isLevel3 = userUnit?.level === 3;
+
+  const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
 
   const { data: leaveTypesData } = useQuery({
     queryKey: ['leave-types', 'tranh-thu'],
@@ -118,7 +132,7 @@ const TranhThuPage: React.FC = () => {
   const { data: soldiersData, isLoading: isLoadingSoldiers } = useQuery({
     queryKey: ['soldiers', 'tranh-thu', selectedUnit],
     queryFn: () => soldiersApi.list({ page: 1, pageSize: 500, unitId: selectedUnit }),
-    enabled: isUser && !!selectedUnit,
+    enabled: isAnyAdmin || !!selectedUnit,
   });
 
   const { data: leavesData, isLoading: isLoadingLeaves } = useQuery({
@@ -129,16 +143,42 @@ const TranhThuPage: React.FC = () => {
       fromDate: dateRange?.[0]?.format('YYYY-MM-DD'),
       toDate: dateRange?.[1]?.format('YYYY-MM-DD'),
     }),
-    enabled: isAdmin || !!selectedUnit,
+    enabled: isAnyAdmin || !!selectedUnit,
   });
 
-  const units: Unit[] = (unitsData?.data ?? []).filter(u => u.level === 2);
+  const units: Unit[] = (unitsData?.data ?? []).filter(u => {
+    if (isGlobalAdmin) {
+      return u.level === 2;
+    }
+    if (isLevel2) {
+      return u.level === 3;
+    }
+    return u.level === 3;
+  });
   const allLeaveTypes: LeaveType[] = leaveTypesData?.data ?? [];
   const tranhThuType = allLeaveTypes.find((lt) => lt.code === 'TRANH_THU');
   const soldiers: Soldier[] = soldiersData?.data?.data ?? [];
   const leaveRequests: LeaveRequest[] = (leavesData?.data ?? []).filter(
     (lr) => lr.leaveType?.code === 'TRANH_THU',
   );
+
+
+  // Danh sách đơn cần duyệt cho tab phê duyệt
+  const pendingRequests = leaveRequests.filter(lr => {
+    // Có quyền duyệt nếu:
+    // 1. Là Global Admin và đơn đang chờ duyệt ở cấp cao nhất (hoặc chưa có unit duyệt)
+    // 2. Đơn vị đang chờ duyệt khớp với đơn vị của người dùng
+    const canApprove = (isGlobalAdmin && (!lr.currentApprovingUnitId || lr.currentApprovingUnitId === rootUnitId)) || 
+                       (isUnitAdmin && authUser?.unitId === lr.currentApprovingUnitId);
+    
+    // Hiện thị đơn ở trạng thái UNIT_PENDING (đang chờ đơn vị này duyệt)
+    // Hoặc UNIT_APPROVED (đã được cấp dưới duyệt, đang chờ cấp trên duyệt - đối với cấp cao hơn)
+    return canApprove && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(lr.status);
+  });
+
+  const [activeTab, setActiveTab] = useState<string>((isAnyAdmin || pendingRequests.length > 0) ? 'APPROVE' : 'LIST');
+  const [selectedSoldierIds, setSelectedSoldierIds] = useState<string[]>([]);
+  const [soldierRows, setSoldierRows] = useState<Record<string, SoldierTranhThuRow>>({});
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['leave-requests', 'tranh-thu'] });
@@ -182,10 +222,6 @@ const TranhThuPage: React.FC = () => {
   };
 
   const handleSubmit = async () => {
-    if (!isUser) {
-      message.warning('Chỉ USER được lập danh sách đăng ký tranh thủ');
-      return;
-    }
     if (selectedSoldierIds.length === 0) {
       message.warning('Vui lòng chọn ít nhất một quân nhân');
       return;
@@ -229,6 +265,7 @@ const TranhThuPage: React.FC = () => {
       message.success(`Đã đăng ký tranh thủ cho ${count} quân nhân`);
       setSelectedSoldierIds([]);
       setSoldierRows({});
+      setActiveTab('LIST'); // Chuyển về tab danh sách sau khi đăng ký
       refresh();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Đăng ký thất bại');
@@ -270,17 +307,7 @@ const TranhThuPage: React.FC = () => {
     }
   };
 
-  const handleBatchForward = async (ids: string[]) => {
-    try {
-      await leaveRequestsApi.batchForward(ids);
-      message.success(`Đã chuyển tiếp ${ids.length} đơn lên cấp trên`);
-      setSelectedRowKeys([]);
-      setDetailVisible(false);
-      refresh();
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || 'Chuyển tiếp thất bại');
-    }
-  };
+
 
   const handleBatchReject = async (ids: string[], reason?: string) => {
     try {
@@ -333,6 +360,36 @@ const TranhThuPage: React.FC = () => {
       refresh();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Xóa đơn thất bại');
+    }
+  };
+
+  const handleEditClick = (rec: LeaveRequest) => {
+    setEditingRequest(rec);
+    editForm.setFieldsValue({
+      period: [dayjs(rec.startDate), dayjs(rec.endDate)],
+      reason: rec.reason,
+      notes: rec.notes,
+      weekNumber: rec.weekNumber,
+    });
+  };
+
+  const handleEditSubmit = async () => {
+    if (!editingRequest) return;
+    try {
+      const values = await editForm.validateFields();
+      const [start, end] = values.period;
+      await leaveRequestsApi.update(editingRequest.id, {
+        startDate: start.format('YYYY-MM-DD HH:mm:ss'),
+        endDate: end.format('YYYY-MM-DD HH:mm:ss'),
+        reason: values.reason,
+        notes: values.notes,
+        weekNumber: values.weekNumber,
+      });
+      message.success('Cập nhật thành công');
+      setEditingRequest(null);
+      refresh();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Cập nhật thất bại');
     }
   };
 
@@ -453,6 +510,7 @@ const TranhThuPage: React.FC = () => {
       width: 80,
       render: (v?: number) => v ? `Tuần ${v}` : '—',
     },
+
     {
       title: 'Thời gian',
       key: 'period',
@@ -484,8 +542,10 @@ const TranhThuPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: LeaveRequest) => {
-        const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_PENDING';
-        const canForward = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_APPROVED';
+        const isApprover = (isGlobalAdmin && (!rec.currentApprovingUnitId || rec.currentApprovingUnitId === rootUnitId)) || 
+                           (isUnitAdmin && authUser?.unitId === rec.currentApprovingUnitId);
+        // Có thể duyệt nếu đang chờ đơn vị này (UNIT_PENDING) hoặc đã qua cấp dưới (UNIT_APPROVED)
+        const canApprove = isApprover && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -497,18 +557,26 @@ const TranhThuPage: React.FC = () => {
                 onClick={() => { setSelectedRequest(rec); setDetailVisible(true); }}
               />
             </Tooltip>
+
+            {/* Thêm lại nút Phê duyệt/Từ chối vào đây cho người dùng dễ thao tác */}
             {canApprove && (
               <>
-                <Tooltip title="Phê duyệt">
-                  <Button
-                    size="small"
-                    shape="circle"
-                    style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
-                    icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#52c41a' }} />}
-                    onClick={() => handleApprove(rec.id)}
-                  />
+                <Tooltip title="Phê duyệt đơn này">
+                  <Popconfirm
+                    title="Xác nhận phê duyệt?"
+                    onConfirm={() => handleApprove(rec.id)}
+                    okText="Duyệt"
+                    cancelText="Hủy"
+                  >
+                    <Button
+                      size="small"
+                      shape="circle"
+                      style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
+                      icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#52c41a' }} />}
+                    />
+                  </Popconfirm>
                 </Tooltip>
-                <Tooltip title="Từ chối">
+                <Tooltip title="Từ chối đơn">
                   <Button
                     size="small"
                     shape="circle"
@@ -519,17 +587,20 @@ const TranhThuPage: React.FC = () => {
                 </Tooltip>
               </>
             )}
-            {canForward && (
-              <Tooltip title="Chuyển lên cấp trên">
+
+            {isAnyAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status !== 'APPROVED' && (
+              <Tooltip title="Chỉnh sửa">
                 <Button
                   size="small"
                   shape="circle"
-                  style={{ ...actionBtnStyle, borderColor: '#722ed1' }}
-                  icon={<ArrowUpOutlined style={{ fontSize: 16, color: '#722ed1' }} />}
-                  onClick={() => handleBatchForward([rec.id])}
+                  style={{ ...actionBtnStyle, borderColor: '#faad14' }}
+                  icon={<EditOutlined style={{ fontSize: 16, color: '#faad14' }} />}
+                  onClick={() => handleEditClick(rec)}
                 />
               </Tooltip>
             )}
+
+
             <Tooltip title="Xuất Word">
               <Button
                 size="small"
@@ -548,7 +619,8 @@ const TranhThuPage: React.FC = () => {
                 onClick={() => handleExportExcelSingle(rec.id)}
               />
             </Tooltip>
-            {rec.status === 'REJECTED' && isUser && !isAdmin && (
+            {/* Nút Xóa đơn dành cho quản lý khi đơn bị từ chối hoặc đang nháp */}
+            {(rec.status === 'REJECTED' || rec.status === 'DRAFT') && isAnyAdmin && (
               <Popconfirm
                 title="Xóa đơn này?"
                 description="Hành động này không thể hoàn tác"
@@ -573,36 +645,110 @@ const TranhThuPage: React.FC = () => {
     },
   ];
 
-  return (
-    <div className="tranh-thu-page">
-      <Title level={4} style={{ marginBottom: 16 }}>
-        Đăng ký tranh thủ tuần
-      </Title>
+  const renderRegistration = () => (
+    <>
+      <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
+        <Col xs={24} sm={12} md={8}>
+          <Select
+            placeholder="Chọn đơn vị đăng ký"
+            style={{ width: '100%' }}
+            showSearch
+            optionFilterProp="label"
+            allowClear
+            value={selectedUnit}
+            onChange={(v) => {
+              setSelectedUnit(v);
+              setSelectedSoldierIds([]);
+              setSoldierRows({});
+            }}
+          >
+            {units.map((u) => (
+              <Select.Option key={u.id} value={u.id} label={`${u.code} ${u.name}`}>
+                <Tag color={u.level === 1 ? 'blue' : u.level === 2 ? 'green' : 'orange'}>
+                  Cấp {u.level}
+                </Tag> 
+                <Text strong style={{ marginLeft: 4 }}>{u.code}</Text> - {u.name}
+              </Select.Option>
+            ))}
+          </Select>
+        </Col>
+        <Col xs={24} sm={12} md={16}>
+           {selectedSoldierIds.length > 0 && (
+              <Alert
+                type="info"
+                showIcon
+                message={`Đã chọn ${selectedSoldierIds.length} quân nhân — kiểm tra thời gian rồi bấm "Đăng ký"`}
+                action={
+                  <Space>
+                    <Button
+                      type="primary"
+                      icon={<SendOutlined />}
+                      loading={submitting}
+                      onClick={handleSubmit}
+                      size="small"
+                    >
+                      Xác nhận đăng ký
+                    </Button>
+                    <Button
+                      size="small"
+                      onClick={() => { setSelectedSoldierIds([]); setSoldierRows({}); }}
+                    >
+                      Hủy
+                    </Button>
+                  </Space>
+                }
+              />
+            )}
+        </Col>
+      </Row>
 
-      <Card className="tranh-thu-card">
-        <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-          <Col xs={24} sm={12} md={8} lg={6}>
-            <Select
-              placeholder="Chọn đơn vị"
-              style={{ width: '100%' }}
-              showSearch
-              optionFilterProp="label"
-              allowClear
-              value={selectedUnit}
-              onChange={(v) => {
-                setSelectedUnit(v);
-                setSelectedSoldierIds([]);
-                setSoldierRows({});
-              }}
-            >
-              {units.map((u) => (
-                <Select.Option key={u.id} value={u.id} label={`${u.code} ${u.name}`}>
-                  <Tag color="blue">{u.code}</Tag> {u.name}
-                </Select.Option>
-              ))}
-            </Select>
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={6}>
+      {selectedUnit ? (
+        <Table
+          rowKey="id"
+          size="small"
+          dataSource={soldiers}
+          columns={soldierColumns}
+          loading={isLoadingSoldiers}
+          pagination={false}
+          rowSelection={{
+            selectedRowKeys: selectedSoldierIds,
+            onChange: (keys) => handleSoldierSelect(keys as string[]),
+          }}
+          scroll={{ x: 'max-content' }}
+          className="responsive-table"
+        />
+      ) : (
+        <div style={{ textAlign: 'center', color: '#999', padding: '40px 0', background: '#f9f9f9', borderRadius: 8 }}>
+          <UserOutlined style={{ fontSize: 32, marginBottom: 8, display: 'block' }} />
+          Chọn đơn vị để bắt đầu đăng ký tranh thủ tuần
+        </div>
+      )}
+    </>
+  );
+
+  const renderApprovalList = (dataSource: LeaveRequest[], isPendingOnly = false) => (
+    <>
+      <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
+        <Col xs={24} sm={12} md={6}>
+          <Select
+            placeholder="Lọc đơn vị"
+            style={{ width: '100%' }}
+            allowClear
+            value={selectedUnit}
+            onChange={(v) => setSelectedUnit(v)}
+          >
+            {units.map((u) => (
+              <Select.Option key={u.id} value={u.id} label={`${u.code} ${u.name}`}>
+                 <Tag color={u.level === 1 ? 'blue' : u.level === 2 ? 'green' : 'orange'}>
+                  Cấp {u.level}
+                </Tag>
+                {u.name}
+              </Select.Option>
+            ))}
+          </Select>
+        </Col>
+        {!isPendingOnly && (
+          <Col xs={24} sm={12} md={6}>
             <Select
               placeholder="Trạng thái"
               style={{ width: '100%' }}
@@ -615,117 +761,113 @@ const TranhThuPage: React.FC = () => {
               ))}
             </Select>
           </Col>
-          <Col xs={24} sm={24} md={8} lg={6}>
-            <DatePicker.RangePicker
-              placeholder={['Từ ngày', 'Đến ngày']}
-              style={{ width: '100%' }}
-              value={dateRange}
-              onChange={(dates) => setDateRange(dates as any)}
-            />
-          </Col>
-          <Col xs={24} sm={24} md={24} lg={6}>
-            {isAdmin && (
-              <Space className="action-space">
-                <Button onClick={handleExportExcel}>Xuất Excel tổng hợp</Button>
-                {selectedRowKeys.length > 0 && (
-                  <>
-                    <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}>
-                      Duyệt nhanh ({selectedRowKeys.length})
-                    </Button>
-                    <Button 
-                      style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }}
-                      icon={<ArrowUpOutlined />}
-                      onClick={() => handleBatchForward(selectedRowKeys.map(k => k.toString()))}
-                    >
-                      Chuyển lên cấp trên ({selectedRowKeys.length})
-                    </Button>
-                    <Button danger icon={<CloseCircleOutlined />} onClick={() => { setBatchRejectIds(selectedRowKeys.map(k => k.toString())); setRejectReason(''); }}>
-                      Từ chối ({selectedRowKeys.length})
-                    </Button>
-                  </>
-                )}
-              </Space>
-            )}
-          </Col>
-        </Row>
-
-        {(isAdmin || selectedUnit) && (
-          <>
-            {isUser && selectedUnit && (
-              <>
-                {selectedSoldierIds.length > 0 && (
-                  <Alert
-                    type="info"
-                    showIcon
-                    style={{ marginBottom: 12 }}
-                    message={`Đã chọn ${selectedSoldierIds.length} quân nhân — kiểm tra thời gian và nơi tranh thủ rồi bấm "Đăng ký"`}
-                    action={
-                      <Space>
-                        <Button
-                          type="primary"
-                          icon={<SendOutlined />}
-                          loading={submitting}
-                          onClick={handleSubmit}
-                          size="small"
-                        >
-                          Đăng ký
-                        </Button>
-                        <Button
-                          size="small"
-                          icon={<DeleteOutlined />}
-                          onClick={() => { setSelectedSoldierIds([]); setSoldierRows({}); }}
-                        >
-                          Bỏ chọn tất cả
-                        </Button>
-                      </Space>
-                    }
-                  />
-                )}
-
-                <Table
-                  rowKey="id"
-                  size="small"
-                  dataSource={soldiers}
-                  columns={soldierColumns}
-                  loading={isLoadingSoldiers}
-                  pagination={false}
-                  rowSelection={{
-                    selectedRowKeys: selectedSoldierIds,
-                    onChange: (keys) => handleSoldierSelect(keys as string[]),
-                  }}
-                  scroll={{ x: 'max-content' }}
-                  style={{ marginBottom: 16 }}
-                  className="responsive-table"
-                />
-              </>
-            )}
-
-            <Divider orientation="left" style={{ fontSize: 13 }}>
-              Danh sách đăng ký tranh thủ
-            </Divider>
-
-            <Table
-              rowKey="id"
-              size="small"
-              dataSource={leaveRequests}
-              columns={requestColumns}
-              loading={isLoadingLeaves}
-              pagination={{ pageSize: 10 }}
-              scroll={{ x: 'max-content' }}
-              className="responsive-table"
-              rowSelection={isAdmin ? {
-                selectedRowKeys,
-                onChange: (keys) => setSelectedRowKeys(keys),
-                getCheckboxProps: (rec: LeaveRequest) => {
-                  const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
-                  return { disabled: !canApprove };
-                }
-              } : undefined}
-            />
-          </>
         )}
+        <Col xs={24} sm={12} md={6}>
+          <DatePicker.RangePicker
+            style={{ width: '100%' }}
+            value={dateRange}
+            onChange={(dates) => setDateRange(dates as any)}
+          />
+        </Col>
+        <Col xs={24} sm={12} md={6}>
+          <Space>
+             <Button icon={<FileExcelOutlined />} onClick={handleExportExcel}>Xuất Excel</Button>
+             {selectedRowKeys.length > 0 && (
+                <Dropdown menu={{
+                  items: [
+                    { 
+                      key: 'approve', 
+                      label: (
+                        <Popconfirm
+                          title="Phê duyệt hàng loạt"
+                          description={`Duyệt ${selectedRowKeys.length} đơn đã chọn?`}
+                          onConfirm={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}
+                          okText="Duyệt"
+                          cancelText="Hủy"
+                        >
+                          <Space><CheckCircleOutlined /> Duyệt nhanh</Space>
+                        </Popconfirm>
+                      )
+                    },
 
-        {!selectedUnit && !isAdmin && (
+                    { 
+                      key: 'reject', 
+                      danger: true, 
+                      label: (
+                        <Popconfirm
+                          title="Từ chối hàng loạt"
+                          description={`Từ chối ${selectedRowKeys.length} đơn đã chọn?`}
+                          onConfirm={() => { setBatchRejectIds(selectedRowKeys.map(k => k.toString())); setRejectReason(''); }}
+                          okText="Từ chối"
+                          cancelText="Hủy"
+                        >
+                          <Space><CloseCircleOutlined /> Từ chối đơn</Space>
+                        </Popconfirm>
+                      )
+                    },
+                  ]
+                }}>
+                  <Button type="primary">Thao tác hàng loạt ({selectedRowKeys.length})</Button>
+                </Dropdown>
+             )}
+          </Space>
+        </Col>
+      </Row>
+
+      <Table
+        rowKey="id"
+        size="small"
+        dataSource={dataSource}
+        columns={requestColumns}
+        loading={isLoadingLeaves}
+        pagination={{ pageSize: 10 }}
+        scroll={{ x: 'max-content' }}
+        rowSelection={isAnyAdmin ? {
+          selectedRowKeys,
+          onChange: (keys) => setSelectedRowKeys(keys),
+          getCheckboxProps: (rec: LeaveRequest) => ({
+            disabled: !((isGlobalAdmin || (isUnitAdmin && authUser?.unitId === rec.currentApprovingUnitId)) && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status))
+          })
+        } : undefined}
+      />
+    </>
+  );
+
+  return (
+    <div className="tranh-thu-page">
+      <Title level={4} style={{ marginBottom: 16 }}>
+        Quản lý tranh thủ tuần
+      </Title>
+
+      <Card className="tranh-thu-card" bodyStyle={{ padding: '16px' }}>
+        <Tabs
+          activeKey={activeTab}
+          onChange={setActiveTab}
+          items={[
+            (isAnyAdmin || pendingRequests.length > 0) && {
+              key: 'APPROVE',
+              label: (
+                <Space>
+                  <span>Chờ phê duyệt</span>
+                  {pendingRequests.length > 0 && <Tag color="red" style={{ margin: 0 }}>{pendingRequests.length}</Tag>}
+                </Space>
+              ),
+              children: renderApprovalList(pendingRequests, true),
+            },
+            {
+              key: 'LIST',
+              label: 'Tất cả đơn đã đăng ký',
+              children: renderApprovalList(leaveRequests),
+            },
+            isUser && {
+              key: 'CREATE',
+              label: 'Đăng ký mới',
+              children: renderRegistration(),
+            },
+          ].filter(Boolean) as any}
+        />
+
+        {!selectedUnit && !isAnyAdmin && (
           <div style={{ textAlign: 'center', color: '#999', padding: '40px 0' }}>
             <ClockCircleOutlined style={{ fontSize: 32, marginBottom: 8, display: 'block' }} />
             Chọn đơn vị để xem danh sách quân nhân và đăng ký tranh thủ tuần
@@ -774,8 +916,11 @@ const TranhThuPage: React.FC = () => {
             </Card>
 
             {(() => {
-              const canApproveDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_PENDING';
-              const canForwardDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_APPROVED';
+              const isGlobalAdmin = authUser?.roles?.includes('SUPER_ADMIN') || (authUser?.roles?.includes('ADMIN') && !authUser?.unitId);
+              const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
+              const isApproverDetail = (isGlobalAdmin && (!selectedRequest.currentApprovingUnitId || selectedRequest.currentApprovingUnitId === rootUnitId)) || 
+                                       (isAnyAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId);
+              const canApproveDetail = isApproverDetail && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(selectedRequest.status);
               return (
               <Space>
                 {canApproveDetail && (
@@ -783,9 +928,6 @@ const TranhThuPage: React.FC = () => {
                     <Button type="primary" onClick={() => handleApprove(selectedRequest.id)}>Phê duyệt</Button>
                     <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
                   </>
-                )}
-                {canForwardDetail && (
-                  <Button style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }} onClick={() => handleBatchForward([selectedRequest.id])}>Chuyển lên cấp trên</Button>
                 )}
               </Space>
               );
@@ -798,6 +940,41 @@ const TranhThuPage: React.FC = () => {
           </Space>
         )}
       </Drawer>
+
+      <Modal
+        title="Chỉnh sửa thông tin tranh thủ"
+        open={!!editingRequest}
+        onCancel={() => setEditingRequest(null)}
+        onOk={handleEditSubmit}
+        destroyOnClose
+      >
+        <Form form={editForm} layout="vertical">
+          <Form.Item label="Quân nhân">
+            <Input value={editingRequest?.soldier?.fullName || ''} disabled />
+          </Form.Item>
+          <Form.Item name="period" label="Thời gian tranh thủ" rules={[{ required: true, message: 'Vui lòng chọn thời gian' }]}>
+            <DatePicker.RangePicker 
+              showTime={{ format: 'HH:mm' }} 
+              format="HH:mm DD/MM/YYYY" 
+              style={{ width: '100%' }}
+              onChange={(dates) => {
+                if (dates && dates[0]) {
+                  editForm.setFieldValue('weekNumber', dates[0].isoWeek());
+                }
+              }}
+            />
+          </Form.Item>
+          <Form.Item name="weekNumber" label="Tuần">
+            <InputNumber min={1} max={53} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="reason" label="Lý do">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+          <Form.Item name="notes" label="Nơi tranh thủ">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         title="Lý do từ chối"

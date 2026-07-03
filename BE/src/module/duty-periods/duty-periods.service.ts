@@ -1,12 +1,13 @@
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, IsNull } from 'typeorm';
 import { DutyPeriod, DutyPeriodStatus } from '../../entity/duty-period.entity';
 import { DutyReport, DutyReportStatus } from '../../entity/duty-report.entity';
 import { DutyAssignment } from '../../entity/duty-assignment.entity';
 import { UnitDutySchedule } from '../../entity/unit-duty-schedule.entity';
 import { Unit } from '../../entity/unit.entity';
 import { Soldier } from '../../entity/soldier.entity';
+import { User } from '../../entity/user.entity';
 import {
   CreateDutyPeriodDto,
   UpdateDutyPeriodDto,
@@ -44,6 +45,8 @@ export class DutyPeriodsService {
     private readonly unitRepo: Repository<Unit>,
     @InjectRepository(Soldier)
     private readonly soldierRepo: Repository<Soldier>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
     private readonly unitsService: UnitsService,
   ) {}
 
@@ -282,6 +285,14 @@ export class DutyPeriodsService {
       throw new BadRequestException('Báo cáo đã thoả mãn điều kiện duyệt');
     }
 
+    // Kiểm tra quyền: người duyệt phải thuộc đơn vị đang được yêu cầu duyệt
+    const approver = await this.userRepo.findOne({ where: { id: approverId }, relations: ['userRoles', 'userRoles.role'] });
+    const roles = approver?.userRoles?.map(ur => ur.role?.name).filter(n => !!n) || [];
+    const isSuperAdmin = roles.includes('SUPER_ADMIN');
+    if (!isSuperAdmin && approver?.unitId !== currentUnitId) {
+        throw new ForbiddenException('Bạn không thuộc đơn vị đang có thẩm quyền duyệt báo cáo này.');
+    }
+
     const currentUnit = await this.unitRepo.findOne({ where: { id: currentUnitId } });
     const history = report.approvalHistory || [];
     history.push({
@@ -415,6 +426,72 @@ export class DutyPeriodsService {
     return Buffer.from(uint8Array);
   }
 
+  async exportBatchAssignmentsWord(dutyPeriodId: string, user: RequestUser): Promise<Buffer> {
+    const period = await this.dutyPeriodRepo.findOne({ where: { id: dutyPeriodId } });
+    if (!period) throw new NotFoundException('Không tìm thấy đợt trực');
+
+    const assignments = await this.getAssignments(dutyPeriodId, undefined, user);
+    
+    const { Table, TableRow, TableCell, WidthType } = require('docx');
+    
+    const rows = [
+      new TableRow({
+        children: [
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'STT', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 5, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Ngày trực', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 15, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Họ và tên', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 25, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Cấp bậc', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 10, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Đơn vị', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 15, type: WidthType.PERCENTAGE } }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Ghi chú', bold: true })], alignment: AlignmentType.CENTER })], width: { size: 30, type: WidthType.PERCENTAGE } }),
+        ],
+      }),
+    ];
+
+    assignments.forEach((as, index) => {
+      rows.push(new TableRow({
+        children: [
+          new TableCell({ children: [new Paragraph({ text: (index + 1).toString(), alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: require('dayjs')(as.date).format('DD/MM/YYYY'), alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: as.soldier?.fullName || '' })] }),
+          new TableCell({ children: [new Paragraph({ text: as.soldier?.rank?.name || '', alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: as.unit?.name || '', alignment: AlignmentType.CENTER })] }),
+          new TableCell({ children: [new Paragraph({ text: as.notes || '' })] }),
+        ],
+      }));
+    });
+
+    const doc = new Document({
+      sections: [{
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [new TextRun({ text: 'DANH SÁCH PHÂN CÔNG LỊCH TRỰC', bold: true, size: 28 })],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [new TextRun({ text: `Đợt: ${period.name}`, bold: true, size: 24 })],
+          }),
+          new Paragraph({ text: '' }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows,
+          }),
+          new Paragraph({ text: '' }),
+          new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            children: [new TextRun({ text: `Ngày .... tháng .... năm 20...`, italics: true })],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            children: [new TextRun({ text: 'THỦ TRƯỞNG ĐƠN VỊ', bold: true })],
+          }),
+        ],
+      }],
+    });
+
+    return await Packer.toBuffer(doc);
+  }
+
   // ──── DutyAssignment ─────────────────────────────────────────────────────────
 
   async getSoldiersForUnit(dutyPeriodId: string, unitId: string, user: RequestUser) {
@@ -495,20 +572,44 @@ export class DutyPeriodsService {
       throw new ForbiddenException('Bạn chỉ được phân công lịch cho đơn vị của mình');
     }
 
-    const unitReport = await this.dutyReportRepo.findOne({
-      where: {
-        dutyPeriodId,
-        unitId: dto.unitId,
-      },
+    const assignDate = new Date(dto.date);
+    const unit = await this.unitRepo.findOne({ where: { id: dto.unitId } });
+    const parentId = unit?.parentId;
+
+    const dateStr = dto.date; // Đã là định dạng YYYY-MM-DD từ frontend
+
+    // Tìm lịch trực: Ưu tiên đơn vị hiện tại, sau đó đến đơn vị cha
+    const schedules = await this.unitDutyScheduleRepo.find({
+      where: [
+        { dutyPeriodId, unitId: dto.unitId },
+        ...(parentId ? [{ dutyPeriodId, unitId: parentId }] : [])
+      ],
     });
-    if (!unitReport || unitReport.status === DutyReportStatus.PENDING) {
-      throw new BadRequestException('Đơn vị chưa nộp báo cáo quân số trực');
-    }
-    if (unitReport.reportedStrength <= 0) {
-      throw new BadRequestException('Quân số trực phải lớn hơn 0 trước khi phân công');
+
+    const unitSchedule = schedules.find(s => {
+      if (s.unitId !== dto.unitId) return false;
+      if (!s.date) return false;
+      const sDateStr = s.date instanceof Date ? s.date.toISOString().split('T')[0] : String(s.date);
+      return sDateStr === dateStr;
+    })
+      || schedules.find(s => s.unitId === dto.unitId && !s.date)
+      || (parentId && schedules.find(s => {
+          if (s.unitId !== parentId) return false;
+          if (!s.date) return false;
+          const sDateStr = s.date instanceof Date ? s.date.toISOString().split('T')[0] : String(s.date);
+          return sDateStr === dateStr;
+        }))
+      || (parentId && schedules.find(s => s.unitId === parentId && !s.date));
+
+    if (!unitSchedule) {
+      throw new BadRequestException('ADMIN chưa phân công định mức trực cho đơn vị/ngày này. Vui lòng liên hệ cấp trên.');
     }
 
-    const assignDate = new Date(dto.date);
+    if (unitSchedule.dutyPercentage != null && unitSchedule.dutyPercentage <= 0) {
+      throw new BadRequestException('Định mức trực đang để 0%. Không thể phân công quân nhân.');
+    }
+
+
     const start = new Date(period.startDate);
     const end = new Date(period.endDate);
     if (assignDate < start || assignDate > end) {
@@ -524,7 +625,7 @@ export class DutyPeriodsService {
 
     // Check duplicate
     const existing = await this.dutyAssignmentRepo.findOne({
-      where: { dutyPeriodId, soldierId: dto.soldierId, date: assignDate as any },
+      where: { dutyPeriodId, soldierId: dto.soldierId, date: dto.date as any },
     });
     if (existing) throw new BadRequestException('Quân nhân này đã được phân công trực ngày đó');
 
@@ -532,10 +633,14 @@ export class DutyPeriodsService {
       where: {
         dutyPeriodId,
         unitId: dto.unitId,
-        date: assignDate as any,
+        date: dto.date as any,
       },
     });
-    if (assignedCountOnDate >= unitReport.reportedStrength) {
+
+    const unitReport = await this.dutyReportRepo.findOne({
+      where: { dutyPeriodId, unitId: dto.unitId },
+    });
+    if (unitReport && unitReport.reportedStrength > 0 && assignedCountOnDate >= unitReport.reportedStrength) {
       throw new BadRequestException(
         `Ngày này đã đủ quân số trực theo báo cáo (${unitReport.reportedStrength} người)`,
       );
@@ -581,7 +686,17 @@ export class DutyPeriodsService {
     const where: any = { dutyPeriodId };
     if (!this.isAdminUser(user)) {
       const userUnitId = this.ensureUserUnit(user);
-      where.unitId = userUnitId;
+      const userUnit = await this.unitRepo.findOne({ where: { id: userUnitId } });
+      const parentId = userUnit?.parentId;
+
+      return this.unitDutyScheduleRepo.find({
+        where: [
+          { dutyPeriodId, unitId: userUnitId },
+          ...(parentId ? [{ dutyPeriodId, unitId: parentId }] : [])
+        ],
+        relations: ['unit', 'unit.unitType', 'commander', 'commander.rank'],
+        order: { date: 'ASC', createdAt: 'ASC' },
+      });
     }
 
     return this.unitDutyScheduleRepo.find({

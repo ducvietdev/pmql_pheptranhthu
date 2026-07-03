@@ -127,6 +127,17 @@ export const leaveRequestsApi = {
     link.click();
     link.remove();
   },
+
+  batchExportWord: async (ids: string[]) => {
+    const res = await apiClient.post('/leaves/requests/batch-export/word', { ids }, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(new Blob([res.data]));
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `DanhSachNghi_${new Date().getTime()}.docx`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  },
 };
 
 // ─────── Leave Balance APIs ────────

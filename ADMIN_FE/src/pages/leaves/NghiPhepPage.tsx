@@ -20,6 +20,8 @@ import {
   Timeline,
   Alert,
   Tooltip,
+  Row,
+  Col,
 } from 'antd';
 import {
   CheckCircleOutlined,
@@ -31,6 +33,7 @@ import {
   FileExcelOutlined,
   DeleteOutlined,
   ArrowUpOutlined,
+  EditOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -103,6 +106,8 @@ const NghiPhepPage: React.FC = () => {
   const [rejectReason, setRejectReason] = useState<string>('');
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [batchRejectIds, setBatchRejectIds] = useState<string[]>([]);
+  const [editingRequest, setEditingRequest] = useState<LeaveRequest | null>(null);
+  const [editForm] = Form.useForm();
 
   // Load units
   const { data: unitsData } = useQuery({
@@ -132,10 +137,13 @@ const NghiPhepPage: React.FC = () => {
       fromDate: dateRange?.[0]?.format('YYYY-MM-DD'),
       toDate: dateRange?.[1]?.format('YYYY-MM-DD'),
     }),
-    enabled: isAdmin || !!selectedUnit,
+    enabled: isAdmin || isUser || !!selectedUnit,
   });
 
-  const units: Unit[] = (unitsData?.data ?? []).filter(u => u.level === 2);
+  const units: Unit[] = (unitsData?.data ?? []).filter(u => {
+    // Show units level 2 (Battalion) and 3 (Company)
+    return u.level === 2 || u.level === 3;
+  });
   const allLeaveTypes: LeaveType[] = leaveTypesData?.data ?? [];
   const leaveTypes = allLeaveTypes.filter((lt) => LEAVE_TYPE_CODES.includes(lt.code));
   const soldiers: Soldier[] = soldiersData?.data?.data ?? [];
@@ -285,17 +293,7 @@ const NghiPhepPage: React.FC = () => {
     }
   };
 
-  const handleBatchForward = async (ids: string[]) => {
-    try {
-      await leaveRequestsApi.batchForward(ids);
-      message.success(`Đã chuyển tiếp ${ids.length} đơn lên cấp trên`);
-      setSelectedRowKeys([]);
-      setDetailVisible(false);
-      refresh();
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || 'Chuyển tiếp thất bại');
-    }
-  };
+
 
   const handleBatchReject = async (ids: string[], reason?: string) => {
     try {
@@ -338,6 +336,36 @@ const NghiPhepPage: React.FC = () => {
       refresh();
     } catch (err: any) {
       message.error(err?.response?.data?.message || 'Xóa đơn thất bại');
+    }
+  };
+
+  const handleEditClick = (rec: LeaveRequest) => {
+    setEditingRequest(rec);
+    editForm.setFieldsValue({
+      period: [dayjs(rec.startDate), dayjs(rec.endDate)],
+      leaveDays: rec.leaveDays,
+      reason: rec.reason,
+      notes: rec.notes,
+    });
+  };
+
+  const handleEditSubmit = async () => {
+    if (!editingRequest) return;
+    try {
+      const values = await editForm.validateFields();
+      const [start, end] = values.period;
+      await leaveRequestsApi.update(editingRequest.id, {
+        startDate: start.format('YYYY-MM-DD HH:mm:ss'),
+        endDate: end.format('YYYY-MM-DD HH:mm:ss'),
+        leaveDays: values.leaveDays,
+        reason: values.reason,
+        notes: values.notes,
+      });
+      message.success('Cập nhật thành công');
+      setEditingRequest(null);
+      refresh();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Cập nhật thất bại');
     }
   };
 
@@ -487,8 +515,11 @@ const NghiPhepPage: React.FC = () => {
       key: 'actions',
       width: 150,
       render: (_: unknown, rec: LeaveRequest) => {
-        const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_PENDING';
-        const canForward = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status === 'UNIT_APPROVED';
+        const isGlobalAdmin = authUser?.roles?.includes('SUPER_ADMIN') || (authUser?.roles?.includes('ADMIN') && !authUser?.unitId);
+        const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
+        const isApprover = (isGlobalAdmin && (!rec.currentApprovingUnitId || rec.currentApprovingUnitId === rootUnitId)) || 
+                           ((isAdmin || isUser) && authUser?.unitId === rec.currentApprovingUnitId);
+        const canApprove = isApprover && rec.status === 'UNIT_PENDING';
         return (
           <Space>
             <Tooltip title="Xem chi tiết">
@@ -500,16 +531,34 @@ const NghiPhepPage: React.FC = () => {
                 onClick={() => { setSelectedRequest(rec); setDetailVisible(true); }}
               />
             </Tooltip>
+            {isAdmin && authUser?.unitId === rec.currentApprovingUnitId && rec.status !== 'APPROVED' && (
+              <Tooltip title="Chỉnh sửa">
+                <Button
+                  size="small"
+                  shape="circle"
+                  style={{ ...actionBtnStyle, borderColor: '#faad14' }}
+                  icon={<EditOutlined style={{ fontSize: 16, color: '#faad14' }} />}
+                  onClick={() => handleEditClick(rec)}
+                />
+              </Tooltip>
+            )}
             {canApprove && (
               <>
                 <Tooltip title="Phê duyệt">
-                  <Button
-                    size="small"
-                    shape="circle"
-                    style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
-                    icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#52c41a' }} />}
-                    onClick={() => handleApproveAdmin(rec.id)}
-                  />
+                  <Popconfirm
+                    title="Xác nhận phê duyệt"
+                    description="Bạn có chắc chắn muốn phê duyệt đơn nghỉ này?"
+                    onConfirm={() => handleApproveAdmin(rec.id)}
+                    okText="Duyệt"
+                    cancelText="Hủy"
+                  >
+                    <Button
+                      size="small"
+                      shape="circle"
+                      style={{ ...actionBtnStyle, borderColor: '#52c41a' }}
+                      icon={<CheckCircleOutlined style={{ fontSize: 16, color: '#52c41a' }} />}
+                    />
+                  </Popconfirm>
                 </Tooltip>
                 <Tooltip title="Từ chối">
                   <Button
@@ -522,17 +571,7 @@ const NghiPhepPage: React.FC = () => {
                 </Tooltip>
               </>
             )}
-            {canForward && (
-              <Tooltip title="Chuyển lên cấp trên">
-                <Button
-                  size="small"
-                  shape="circle"
-                  style={{ ...actionBtnStyle, borderColor: '#722ed1' }}
-                  icon={<ArrowUpOutlined style={{ fontSize: 16, color: '#722ed1' }} />}
-                  onClick={() => handleBatchForward([rec.id])}
-                />
-              </Tooltip>
-            )}
+
             <Tooltip title="Xuất Word">
               <Button
                 size="small"
@@ -634,30 +673,48 @@ const NghiPhepPage: React.FC = () => {
               <Button onClick={handleExportExcel}>Xuất Excel tổng hợp</Button>
               {selectedRowKeys.length > 0 && (
                 <>
-                  <Button 
-                    type="primary" 
-                    icon={<CheckCircleOutlined />}
-                    onClick={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}
+                  <Popconfirm
+                    title="Duyệt nhanh"
+                    description={`Phê duyệt ${selectedRowKeys.length} đơn đã chọn?`}
+                    onConfirm={() => handleBatchApprove(selectedRowKeys.map(k => k.toString()))}
+                    okText="Duyệt"
+                    cancelText="Hủy"
                   >
-                    Duyệt nhanh ({selectedRowKeys.length})
-                  </Button>
+                    <Button 
+                      type="primary" 
+                      icon={<CheckCircleOutlined />}
+                    >
+                      Duyệt nhanh ({selectedRowKeys.length})
+                    </Button>
+                  </Popconfirm>
+
+
+
                   <Button 
-                    style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }}
-                    icon={<ArrowUpOutlined />}
-                    onClick={() => handleBatchForward(selectedRowKeys.map(k => k.toString()))}
+                    style={{ background: '#108ee9', borderColor: '#108ee9', color: 'white' }}
+                    icon={<FileWordOutlined />}
+                    onClick={() => leaveRequestsApi.batchExportWord(selectedRowKeys.map(k => k.toString()))}
                   >
-                    Chuyển lên cấp trên ({selectedRowKeys.length})
+                    In danh sách ({selectedRowKeys.length})
                   </Button>
-                  <Button 
-                    danger 
-                    icon={<CloseCircleOutlined />}
-                    onClick={() => {
+
+                  <Popconfirm
+                    title="Từ chối hàng loạt"
+                    description={`Từ chối ${selectedRowKeys.length} đơn đã chọn?`}
+                    onConfirm={() => {
                       setBatchRejectIds(selectedRowKeys.map(k => k.toString()));
                       setRejectReason('');
                     }}
+                    okText="Từ chối"
+                    cancelText="Hủy"
                   >
-                    Từ chối ({selectedRowKeys.length})
-                  </Button>
+                    <Button 
+                      danger 
+                      icon={<CloseCircleOutlined />}
+                    >
+                      Từ chối ({selectedRowKeys.length})
+                    </Button>
+                  </Popconfirm>
                 </>
               )}
             </Space>
@@ -743,8 +800,9 @@ const NghiPhepPage: React.FC = () => {
                 selectedRowKeys,
                 onChange: (keys) => setSelectedRowKeys(keys),
                 getCheckboxProps: (rec: LeaveRequest) => {
-                  const canApprove = isAdmin && authUser?.unitId === rec.currentApprovingUnitId && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
-                  return { disabled: !canApprove };
+                  const isApprover = (isAdmin || isUser) && authUser?.unitId === rec.currentApprovingUnitId;
+                  const canSelect = isApprover && ['UNIT_PENDING', 'UNIT_APPROVED'].includes(rec.status);
+                  return { disabled: !canSelect };
                 }
               } : undefined}
             />
@@ -801,8 +859,11 @@ const NghiPhepPage: React.FC = () => {
             </Card>
 
             {(() => {
-              const canApproveDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_PENDING';
-              const canForwardDetail = isAdmin && authUser?.unitId === selectedRequest.currentApprovingUnitId && selectedRequest.status === 'UNIT_APPROVED';
+              const isGlobalAdmin = authUser?.roles?.includes('SUPER_ADMIN') || (authUser?.roles?.includes('ADMIN') && !authUser?.unitId);
+              const rootUnitId = unitsData?.data?.find(u => !u.parentId)?.id;
+              const isApproverDetail = (isGlobalAdmin && (!selectedRequest.currentApprovingUnitId || selectedRequest.currentApprovingUnitId === rootUnitId)) || 
+                                       ((isAdmin || isUser) && authUser?.unitId === selectedRequest.currentApprovingUnitId);
+              const canApproveDetail = isApproverDetail && selectedRequest.status === 'UNIT_PENDING';
               return (
               <Space>
                 {canApproveDetail && (
@@ -810,9 +871,6 @@ const NghiPhepPage: React.FC = () => {
                     <Button type="primary" onClick={() => handleApproveAdmin(selectedRequest.id)}>Phê duyệt</Button>
                     <Button danger onClick={() => handleReject(selectedRequest.id)}>Từ chối</Button>
                   </>
-                )}
-                {canForwardDetail && (
-                  <Button style={{ background: '#722ed1', borderColor: '#722ed1', color: 'white' }} onClick={() => handleBatchForward([selectedRequest.id])}>Chuyển lên cấp trên</Button>
                 )}
               </Space>
               );
@@ -825,6 +883,42 @@ const NghiPhepPage: React.FC = () => {
           </Space>
         )}
       </Drawer>
+
+      <Modal
+        title="Chỉnh sửa thông tin đơn nghỉ"
+        open={!!editingRequest}
+        onCancel={() => setEditingRequest(null)}
+        onOk={handleEditSubmit}
+        destroyOnClose
+      >
+        <Form form={editForm} layout="vertical" initialValues={{ leaveDays: 1 }}>
+          <Form.Item label="Quân nhân">
+            <Input value={editingRequest?.soldier?.fullName || ''} disabled />
+          </Form.Item>
+          <Form.Item name="period" label="Thời gian nghỉ" rules={[{ required: true, message: 'Vui lòng chọn thời gian' }]}>
+            <RangePicker 
+              showTime={{ format: 'HH:mm' }} 
+              format="HH:mm DD/MM/YYYY" 
+              style={{ width: '100%' }}
+              onChange={(dates) => {
+                if (dates && dates[0] && dates[1]) {
+                  const days = (dates[1] as Dayjs).diff(dates[0] as Dayjs, 'day') + 1;
+                  editForm.setFieldValue('leaveDays', days);
+                }
+              }}
+            />
+          </Form.Item>
+          <Form.Item name="leaveDays" label="Số ngày nghỉ">
+            <InputNumber min={0.5} step={0.5} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="reason" label="Lý do">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+          <Form.Item name="notes" label="Ghi chú">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         title="Lý do từ chối"

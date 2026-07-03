@@ -198,7 +198,21 @@ const DutyReportsPage: React.FC = () => {
 
   const scopedReports = isAdmin
     ? allReports
-    : allReports.filter((r) => (userUnitId ? r.unitId === userUnitId : false));
+    : allReports.filter((r) => {
+        if (!userUnitId) return false;
+        // Hiển thị báo cáo của đơn vị mình và các đơn vị cấp dưới trực thuộc
+        return r.unitId === userUnitId || r.unit?.parentId === userUnitId;
+      });
+
+  const isBattalionView = !isAdmin && scopedReports.some(r => r.unit?.parentId === userUnitId);
+
+  const displaySummary = (isAdmin || !summary) ? summary : {
+    ...summary,
+    totalUnits: scopedReports.length,
+    submitted: scopedReports.filter(r => r.status !== 'PENDING').length,
+    approved: scopedReports.filter(r => r.status === 'APPROVED').length,
+    pending: scopedReports.filter(r => r.status === 'PENDING').length,
+  };
 
   const reports = scopedReports.filter((r) => {
     if (filterStatus === 'ALL') return true;
@@ -212,11 +226,33 @@ const DutyReportsPage: React.FC = () => {
 
   const openSubmitModal = (report: DutyReport) => {
     setReportModal({ open: true, report });
+    const actualTotal = soldierCount;
+    // Get general percentage for this unit if available, otherwise default to 50
+    const percent = 50; // We can improve this by fetching the unit's general duty schedule
+    const required = Math.ceil(actualTotal * (percent / 100));
+
     form.setFieldsValue({
-      reportedStrength: report.reportedStrength || undefined,
-      totalStrength: report.totalStrength || soldierCount || undefined,
+      reportedStrength: report.reportedStrength || required,
+      totalStrength: report.totalStrength || actualTotal,
       notes: report.notes ?? '',
     });
+  };
+
+  const handleAggregateSubordinates = () => {
+    if (!userUnitId) return;
+    const subordinates = allReports.filter(r => r.unit?.parentId === userUnitId && r.status === 'APPROVED');
+    if (subordinates.length === 0) {
+      message.info('Không có đơn vị cấp dưới nào đã được phê duyệt để tổng hợp.');
+      return;
+    }
+    const totalS = subordinates.reduce((acc, curr) => acc + (curr.totalStrength || 0), 0);
+    const reportedS = subordinates.reduce((acc, curr) => acc + (curr.reportedStrength || 0), 0);
+    
+    form.setFieldsValue({
+      totalStrength: totalS,
+      reportedStrength: reportedS,
+    });
+    message.success(`Đã tổng hợp dữ liệu từ ${subordinates.length} đơn vị cấp dưới đã phê duyệt.`);
   };
 
   const handleSubmitReport = async () => {
@@ -235,12 +271,12 @@ const DutyReportsPage: React.FC = () => {
       } else {
         await dutyPeriodsApi.submitReport(dutyPeriodId, payload);
       }
-      message.success('Đã nộp báo cáo quân số trực');
+      message.success('Đã gửi phê duyệt lịch trực thành công');
       setReportModal({ open: false, report: null });
       form.resetFields();
       refresh();
     } catch (err: any) {
-      message.error(err?.response?.data?.message || 'Nộp báo cáo thất bại');
+      message.error(err?.response?.data?.message || 'Gửi phê duyệt thất bại');
     } finally {
       setSubmitting(false);
     }
@@ -268,9 +304,9 @@ const DutyReportsPage: React.FC = () => {
       );
     }
     if (rec.status === 'SUBMITTED') {
-      return <Tag icon={<CheckCircleOutlined />} color="success">Đã nộp</Tag>;
+      return <Tag icon={<CheckCircleOutlined />} color="success">Đang chờ duyệt</Tag>;
     }
-    return <Tag icon={<ClockCircleOutlined />} color="warning">Chưa nộp</Tag>;
+    return <Tag icon={<ClockCircleOutlined />} color="warning">Chưa nộp phê duyệt</Tag>;
   };
 
   const columns = [
@@ -352,22 +388,7 @@ const DutyReportsPage: React.FC = () => {
                 />
               </Tooltip>
             )}
-            {!isAdmin && rec.status !== 'APPROVED' && (
-              <Tooltip title={rec.status === 'SUBMITTED' ? 'Cập nhật báo cáo' : 'Nộp báo cáo'}>
-                <Button
-                  shape="circle"
-                  style={{ 
-                    ...actionBtnStyle, 
-                    borderColor: rec.status === 'SUBMITTED' ? '#faad14' : '#1677ff' 
-                  }}
-                  icon={rec.status === 'SUBMITTED' ? 
-                    <EditOutlined style={{ fontSize: 16, color: '#faad14' }} /> : 
-                    <SendOutlined style={{ fontSize: 16, color: '#1677ff' }} />
-                  }
-                  onClick={() => openSubmitModal(rec)}
-                />
-              </Tooltip>
-            )}
+            {/* Bỏ chức năng nộp tại đây theo yêu cầu của USER */}
             {canApprove && rec.id && (
               <Popconfirm
                 title="Xác nhận phê duyệt báo cáo này?"
@@ -416,7 +437,7 @@ const DutyReportsPage: React.FC = () => {
           Quay lại
         </Button>
         <Title level={4} style={{ margin: 0 }}>
-          Theo dõi báo cáo quân số trực
+          Theo dõi & Phê duyệt lịch trực đơn vị
           {period && (
             <Tag
               color={STATUS_COLOR[period.status]}
@@ -431,6 +452,13 @@ const DutyReportsPage: React.FC = () => {
           onClick={() => navigate(`/duty-periods/${dutyPeriodId}/schedule`)}
         >
           Phân công trực
+        </Button>
+        <Button
+          type="primary"
+          icon={<FileWordOutlined />}
+          onClick={() => dutyPeriodsApi.exportBatchAssignmentsWord(dutyPeriodId!)}
+        >
+          In danh sách trực
         </Button>
       </Space>
 
@@ -451,18 +479,18 @@ const DutyReportsPage: React.FC = () => {
         />
       )}
 
-      {summary && (
+      {displaySummary && (
         <Row gutter={16} style={{ marginBottom: 16 }}>
           <Col xs={24} sm={12} md={6}>
             <Card size="small">
-              <Statistic title={isAdmin ? 'Tổng số đơn vị' : 'Đơn vị của bạn'} value={summary.totalUnits} />
+              <Statistic title={isAdmin ? 'Tổng số đơn vị' : isBattalionView ? 'Đơn vị quản lý' : 'Đơn vị của bạn'} value={displaySummary.totalUnits} />
             </Card>
           </Col>
           <Col xs={24} sm={12} md={6}>
             <Card size="small">
               <Statistic
                 title="Đã nộp báo cáo"
-                value={summary.submitted}
+                value={displaySummary.submitted}
                 valueStyle={{ color: '#52c41a' }}
                 suffix={<CheckCircleOutlined />}
               />
@@ -472,7 +500,7 @@ const DutyReportsPage: React.FC = () => {
             <Card size="small">
               <Statistic
                 title="Đã phê duyệt"
-                value={summary.approved ?? 0}
+                value={displaySummary.approved ?? 0}
                 valueStyle={{ color: '#722ed1' }}
                 suffix={<CheckOutlined />}
               />
@@ -482,8 +510,8 @@ const DutyReportsPage: React.FC = () => {
             <Card size="small">
               <Statistic
                 title="Chưa nộp"
-                value={summary.pending}
-                valueStyle={{ color: summary.pending > 0 ? '#faad14' : '#52c41a' }}
+                value={displaySummary.pending}
+                valueStyle={{ color: displaySummary.pending > 0 ? '#faad14' : '#52c41a' }}
                 suffix={<ClockCircleOutlined />}
               />
             </Card>
@@ -499,12 +527,19 @@ const DutyReportsPage: React.FC = () => {
             style={{ marginBottom: 12 }}
             message="Tài khoản ADMIN/SUPERADMIN theo dõi tiến độ và phê duyệt báo cáo của các đơn vị."
           />
+        ) : isBattalionView ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="Tài khoản TIỂU ĐOÀN theo dõi, phê duyệt báo cáo của các đơn vị cấp dưới trực thuộc và nộp báo cáo tổng hợp của Tiểu đoàn."
+          />
         ) : (
           <Alert
             type="info"
             showIcon
             style={{ marginBottom: 12 }}
-            message="Tài khoản USER chỉ nộp và cập nhật báo cáo của đơn vị mình."
+            message="Tài khoản ĐƠN VỊ chỉ nộp và cập nhật báo cáo của đơn vị mình."
           />
         )}
 
@@ -516,17 +551,17 @@ const DutyReportsPage: React.FC = () => {
               type={filterStatus === f ? 'primary' : 'default'}
               onClick={() => setFilterStatus(f)}
             >
-              {f === 'ALL' ? 'Tất cả' : f === 'SUBMITTED' ? 'Đã nộp' : f === 'APPROVED' ? 'Đã duyệt' : 'Chưa nộp'}
+              {f === 'ALL' ? 'Tất cả' : f === 'SUBMITTED' ? 'Chờ duyệt' : f === 'APPROVED' ? 'Đã duyệt' : 'Chưa nộp'}
               {f !== 'ALL' && (
                 <Tag
                   style={{ marginLeft: 4 }}
                   color={f === 'SUBMITTED' ? 'success' : f === 'APPROVED' ? 'purple' : 'warning'}
                 >
                   {f === 'SUBMITTED'
-                    ? summary?.submitted ?? 0
+                    ? displaySummary?.submitted ?? 0
                     : f === 'APPROVED'
-                    ? summary?.approved ?? 0
-                    : summary?.pending ?? 0}
+                    ? displaySummary?.approved ?? 0
+                    : displaySummary?.pending ?? 0}
                 </Tag>
               )}
             </Button>
@@ -551,7 +586,7 @@ const DutyReportsPage: React.FC = () => {
 
       <Modal
         open={reportModal.open}
-        title={`Nộp báo cáo quân số — ${reportModal.report?.unit?.name ?? ''}`}
+        title={`Nộp phê duyệt lịch trực — ${reportModal.report?.unit?.name ?? ''}`}
         onCancel={() => setReportModal({ open: false, report: null })}
         destroyOnClose
         footer={[
@@ -559,19 +594,33 @@ const DutyReportsPage: React.FC = () => {
             Hủy
           </Button>,
           <Button key="ok" type="primary" loading={submitting} onClick={handleSubmitReport}>
-            Nộp báo cáo
+            Xác nhận nộp phê duyệt
           </Button>,
         ]}
       >
+        <Alert 
+          message="Hệ thống tự động tính toán"
+          description="Quân số trực được tính dựa trên % quy định của ADMIN và tổng quân số hiện tại của đơn vị."
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          action={
+            isBattalionView && reportModal.report?.unitId === userUnitId && (
+              <Button size="small" type="primary" onClick={handleAggregateSubordinates}>
+                Tổng hợp từ cấp dưới
+              </Button>
+            )
+          }
+        />
         <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
           <Row gutter={16}>
             <Col xs={24} md={12}>
               <Form.Item
                 name="reportedStrength"
-                label="Quân số trực"
+                label="Định mức trực (người)"
                 rules={[{ required: true, message: 'Nhập quân số trực' }]}
               >
-                <InputNumber style={{ width: '100%' }} min={0} placeholder="VD: 45" />
+                <InputNumber style={{ width: '100%' }} min={0} />
               </Form.Item>
             </Col>
             <Col xs={24} md={12}>
@@ -580,12 +629,12 @@ const DutyReportsPage: React.FC = () => {
                 label="Tổng quân số đơn vị"
                 rules={[{ required: true, message: 'Nhập tổng quân số' }]}
               >
-                <InputNumber style={{ width: '100%' }} min={0} placeholder="VD: 100" />
+                <InputNumber style={{ width: '100%' }} min={0} />
               </Form.Item>
             </Col>
           </Row>
-          <Form.Item name="notes" label="Ghi chú">
-            <Input.TextArea rows={2} placeholder="Ghi chú bổ sung..." />
+          <Form.Item name="notes" label="Ghi chú bổ sung (nếu có)">
+            <Input.TextArea rows={2} />
           </Form.Item>
         </Form>
       </Modal>

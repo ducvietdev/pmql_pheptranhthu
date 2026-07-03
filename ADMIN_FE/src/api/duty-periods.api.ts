@@ -1,5 +1,5 @@
 import { apiClient } from './axios';
-import type { DutyAssignment, DutyPeriod, DutyPeriodStatus, DutyReport, DutySummary, Soldier, UnitDutySchedule } from '@/types';
+import type { DutyAssignment, DutyPeriod, DutyPeriodStatus, DutyReport, DutyReportStatus, DutySummary, Soldier, UnitDutySchedule } from '@/types';
 
 export interface CreateDutyPeriodPayload {
   name: string;
@@ -14,6 +14,7 @@ export interface SubmitDutyReportPayload {
   unitId: string;
   reportedStrength: number;
   totalStrength: number;
+  status?: DutyReportStatus;
   notes?: string;
 }
 
@@ -113,6 +114,17 @@ export const dutyPeriodsApi = {
     const link = document.createElement('a');
     link.href = url;
     link.setAttribute('download', `BaoCaoTruc_${reportId}.xlsx`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  },
+
+  exportBatchAssignmentsWord: async (dutyPeriodId: string) => {
+    const res = await apiClient.get(`/duty-periods/${dutyPeriodId}/assignments/export/word`, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(new Blob([res.data]));
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `DanhSachTruc_${dutyPeriodId}.docx`);
     document.body.appendChild(link);
     link.click();
     link.remove();

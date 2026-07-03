@@ -4,13 +4,14 @@ import {
   Progress, Row, Select, Space, Statistic, Table, Tag, Typography,
   Tooltip, Popconfirm, DatePicker,
 } from 'antd';
-import { EditOutlined, FileTextOutlined, PlusOutlined, TeamOutlined, UserOutlined, UserAddOutlined, SendOutlined, CheckCircleOutlined, ExportOutlined, SyncOutlined } from '@ant-design/icons';
+import { EditOutlined, FileTextOutlined, PlusOutlined, TeamOutlined, UserOutlined, UserAddOutlined, SendOutlined, CheckCircleOutlined, ExportOutlined, SyncOutlined, EyeOutlined } from '@ant-design/icons';
 import { utils, writeFile } from 'xlsx';
 import dayjs from 'dayjs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { dutyPeriodsApi, type CreateDutyAssignmentPayload } from '@/api/duty-periods.api';
 import type { DutyAssignment, DutyPeriod, DutyReport, Soldier, Unit, UnitDutySchedule } from '@/types';
 import { apiClient } from '@/api/axios';
+import { useAuthStore } from '@/stores/auth.store';
 
 const { Text } = Typography;
 
@@ -25,6 +26,12 @@ interface Props {
 const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitId, isAdminView, onlyQuickAssign }) => {
   const { message } = App.useApp();
   const qc = useQueryClient();
+  const { user } = useAuthStore();
+  const roles = user?.roles || [];
+  const isSystemAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
+  // Quyền chỉnh sửa: Chỉ cho phép nếu đơn vị đang xem khớp với đơn vị của người dùng
+  const canEdit = user?.unitId === userUnitId;
+  
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [assignModal, setAssignModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -38,7 +45,6 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
   const [reportLoading, setReportLoading] = useState(false);
   const [reportForm] = Form.useForm();
   const [dailyModal, setDailyModal] = useState(false);
-  const [dailyForm] = Form.useForm();
 
   const { data: reportsData } = useQuery({
     queryKey: ['duty-reports', dutyPeriodId],
@@ -69,8 +75,13 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
     enabled: !!dutyPeriodId,
   });
   const unitSchedules: UnitDutySchedule[] = unitSchedulesData?.data ?? [];
-  // Filter schedules for this unit
-  const mySchedules = unitSchedules.filter(s => s.unitId === userUnitId);
+  // Lấy lịch trực: Ưu tiên lịch của chính đơn vị này, nếu không có thì lấy của đơn vị cha (do BE trả về cả 2)
+  const mySchedules = useMemo(() => {
+    const direct = unitSchedules.filter(s => s.unitId === userUnitId);
+    if (direct.length > 0) return direct;
+    return unitSchedules; 
+  }, [unitSchedules, userUnitId]);
+
   const generalSchedule = mySchedules.find(s => s.date === null || s.date === undefined);
   const dailySchedules = mySchedules.filter(s => s.date !== null && s.date !== undefined);
   const dailyScheduleMap = new Map(dailySchedules.map(s => [dayjs(s.date).format('YYYY-MM-DD'), s]));
@@ -106,6 +117,36 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
     qc.invalidateQueries({ queryKey: ['duty-assignments', dutyPeriodId, userUnitId] });
     qc.invalidateQueries({ queryKey: ['duty-soldiers', dutyPeriodId, userUnitId] });
     qc.invalidateQueries({ queryKey: ['duty-reports', dutyPeriodId] });
+    qc.invalidateQueries({ queryKey: ['unit-duty-schedules', dutyPeriodId] });
+  };
+
+  const handleOpenMatrix = () => {
+    const initialDraft: Record<string, Record<string, boolean>> = {};
+    soldiers.forEach(s => {
+      initialDraft[s.id] = {};
+      periodDays.forEach(d => {
+        initialDraft[s.id][d] = assignmentMatrix.get(s.id)?.has(d) || false;
+      });
+    });
+    setDraftMatrix(initialDraft);
+    setAssignModal(true);
+  };
+
+  const handleForward = async () => {
+    if (!unitReport || !dutyPeriodId) return;
+    try {
+      setSubmitting(true);
+      await dutyPeriodsApi.updateReport(unitReport.id!, {
+        unitId: userUnitId,
+        status: 'SUBMITTED'
+      });
+      message.success('Đã gửi phê duyệt lịch trực thành công');
+      refresh();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || 'Gửi phê duyệt thất bại');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const scheduleColumns = [
@@ -113,30 +154,36 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
       title: 'Ngày trực',
       dataIndex: 'date',
       key: 'date',
-      width: 150,
+      width: 120,
       render: (d: string) => {
-        const daily = dailyScheduleMap.get(d);
         const dow = ['CN','T2','T3','T4','T5','T6','T7'][dayjs(d).day()];
-        const pct = daily?.dutyPercentage ?? generalSchedule?.dutyPercentage;
-        
         return (
           <Space direction="vertical" size={0}>
-            <Space>
-              <Text strong>{dayjs(d).format('DD/MM/YYYY')}</Text>
-              {(daily || generalSchedule) && (
-                <Tooltip title={daily?.notes || generalSchedule?.notes}>
-                  <Tag color="orange" style={{ fontSize: 10 }}>
-                    {pct != null ? `${pct}%` : 'Lịch trực'}
-                  </Tag>
-                </Tooltip>
-              )}
-            </Space>
-            {daily?.commanderId || daily?.commanderName ? (
-              <Text type="warning" style={{ fontSize: 11, fontWeight: 500 }}>
-                <TeamOutlined /> {daily.commander?.fullName || daily.commanderName}
-              </Text>
-            ) : null}
+            <Text strong>{dayjs(d).format('DD/MM/YYYY')}</Text>
             <Text type="secondary" style={{ fontSize: 12 }}>{dow}</Text>
+          </Space>
+        );
+      },
+    },
+    {
+      title: 'Chỉ huy/Đặc biệt',
+      key: 'commander',
+      width: 180,
+      render: (_: unknown, rec: { date: string }) => {
+        const daily = dailyScheduleMap.get(rec.date);
+        const pct = daily?.dutyPercentage ?? generalSchedule?.dutyPercentage;
+        return (
+          <Space direction="vertical" size={0}>
+            {daily?.commanderId || daily?.commanderName ? (
+              <Tag color="warning" icon={<TeamOutlined />}>
+                {daily.commander?.fullName || daily.commanderName}
+              </Tag>
+            ) : (
+              <Text type="secondary" style={{ fontSize: 12 }}>—</Text>
+            )}
+            {pct != null && (
+              <Text type="secondary" style={{ fontSize: 10 }}>Định mức: {pct}%</Text>
+            )}
           </Space>
         );
       },
@@ -152,7 +199,7 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
             {items.map(a => (
               <Tag
                 key={a.id}
-                closable={!isAdminView}
+                closable={canEdit && !isAdminView}
                 onClose={e => { e.preventDefault(); handleToggleAssignment(a.soldierId, rec.date); }}
                 style={{ marginBottom: 2 }}
               >
@@ -182,24 +229,24 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
       width: 100,
       render: (_: unknown, rec: { date: string }) => (
         <Space size={6}>
-          {(isAdminView || !isAdminView) && (
-            <Tooltip title="Chọn quân nhân trực ngày này">
-              <Button size="small" type="primary" shape="circle" icon={<UserAddOutlined style={{ fontSize: 13 }} />} onClick={() => openDailyAssign(rec.date)} />
-            </Tooltip>
-          )}
-          {!isAdminView && (
+          <Tooltip title="Xem chi tiết ngày trực">
+            <Button size="small" type="default" shape="circle" icon={<EyeOutlined style={{ fontSize: 13 }} />} onClick={() => openDailyAssign(rec.date)} />
+          </Tooltip>
+          {canEdit && !isAdminView && unitReport?.status !== 'APPROVED' && (
             <Tooltip title="Phân/Sửa chỉ huy đặc biệt">
               <Button size="small" type="default" shape="circle" style={{ borderColor: '#faad14' }} icon={<TeamOutlined style={{ fontSize: 13, color: '#faad14' }} />} onClick={() => openCommanderModal(rec.date)} />
             </Tooltip>
           )}
-          {isAdminView && <Text type="secondary">—</Text>}
         </Space>
       ),
     },
   ];
 
   const handleToggleAssignment = async (soldierId: string, date: string) => {
-    if (unitReport?.status === 'APPROVED' && !isAdminView) {
+    if (isAdminView || !canEdit) {
+      return;
+    }
+    if (unitReport?.status === 'APPROVED') {
       message.warning('Lịch trực đã phê duyệt, không thể chỉnh sửa');
       return;
     }
@@ -241,8 +288,6 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
 
   const openDailyAssign = (date: string) => {
     setSelectedDate(date);
-    const assignedIds = (assignmentsByDate.get(date) || []).map(a => a.soldierId);
-    dailyForm.setFieldsValue({ soldierIds: assignedIds });
     setDailyModal(true);
   };
 
@@ -391,39 +436,7 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
     } finally { setReportLoading(false); }
   };
 
-  const handleSaveDaily = async () => {
-    if (!selectedDate) return;
-    try {
-      const { soldierIds } = await dailyForm.validateFields();
-      const currentAssignments = assignmentsByDate.get(selectedDate) || [];
-      const currentIds = currentAssignments.map(a => a.soldierId);
-      
-      const toAdd = (soldierIds as string[]).filter(id => !currentIds.includes(id));
-      const toRemove = currentAssignments.filter(a => !soldierIds.includes(a.soldierId));
-      
-      if (toAdd.length === 0 && toRemove.length === 0) {
-        setDailyModal(false);
-        return;
-      }
 
-      setSubmitting(true);
-      const promises = [
-        ...toAdd.map(sId => dutyPeriodsApi.createAssignment(dutyPeriodId, {
-          unitId: userUnitId,
-          soldierId: sId,
-          date: selectedDate
-        })),
-        ...toRemove.map(a => dutyPeriodsApi.deleteAssignment(a.id))
-      ];
-      
-      await Promise.all(promises);
-      message.success(`Đã cập nhật phân công ngày ${dayjs(selectedDate).format('DD/MM')}`);
-      setDailyModal(false);
-      refresh();
-    } catch (err: any) {
-      message.error('Thao tác thất bại');
-    } finally { setSubmitting(false); }
-  };
 
   const syncWithActualStrength = async () => {
     if (!unitReport) return;
@@ -498,8 +511,8 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
         title="Phân công trực theo ngày"
         style={{ marginBottom: 16 }}
         extra={
-          isAdminView ? (
-            <Tag color="blue">Chế độ ADMIN — có thể cố định quân nhân trực</Tag>
+          !canEdit ? (
+            <Tag color="blue">Chế độ XEM — Bạn không có quyền phân công cho đơn vị này</Tag>
           ) : null
         }
       >
@@ -546,7 +559,7 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
             </Select>
           </Form.Item>
           <Form.Item>
-            <Button type="primary" htmlType="submit" icon={<PlusOutlined />}>Thêm nhanh</Button>
+            <Button type="primary" htmlType="submit" icon={<PlusOutlined />} disabled={!canEdit}>Thêm nhanh</Button>
           </Form.Item>
         </Form>
         
@@ -555,7 +568,7 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
             {assignments.map(a => (
               <Tag 
                 key={a.id} 
-                closable
+                closable={canEdit && !isAdminView}
                 onClose={(e) => { e.preventDefault(); handleToggleAssignment(a.soldierId, dayjs(a.date).format('YYYY-MM-DD')); }}
                 style={{ marginBottom: 4 }}
                 color="blue"
@@ -571,6 +584,16 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
 
   return (
     <>
+      {mySchedules.length === 0 && !isAdminView && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Chưa có định mức trực từ ADMIN"
+          description="ADMIN chưa phân công % trực cho đơn vị của bạn trong đợt này. Bạn không thể thực hiện phân công quân nhân cho đến khi ADMIN thiết lập định mức."
+        />
+      )}
+
       {mySchedules.length > 0 && (
         <Alert
           type="info"
@@ -579,7 +602,7 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
           message={
             <span>
               <strong>Lịch trực đơn vị:</strong>{' '}
-              {generalSchedule && (
+              {generalSchedule && generalSchedule.dutyPercentage != null && (
                 <Tag color="purple">
                   % Trực chung: {generalSchedule.dutyPercentage}%
                 </Tag>
@@ -602,241 +625,151 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
         />
       )}
 
-      {unitReport && (
+      {(unitReport || (generalSchedule && generalSchedule.dutyPercentage != null)) && (
         <Card style={{ marginBottom: 16 }}>
-          <Row gutter={16} align="middle">
-            <Col xs={24} md={8}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <Statistic
-                  title="Quân số trực / Tổng"
-                  value={unitReport.reportedStrength}
-                  suffix={`/ ${unitReport.totalStrength}`}
-                  prefix={<UserOutlined />}
-                />
-                {!isAdminView && unitReport.status !== 'APPROVED' && (
-                  <Space direction="vertical" align="end" size={0}>
-                    <Button 
-                      size="small" 
-                      icon={<EditOutlined />} 
-                      onClick={openReportModal}
-                      type="link"
-                      style={{ padding: '0 4px' }}
-                    >
-                      Sửa thủ công
-                    </Button>
-                    <Tooltip title={`Cập nhật Tổng quân số thành ${soldiers.length} và Định mức trực thành ${Math.ceil(soldiers.length / 2)} (50%)`}>
-                      <Button
-                        size="small"
-                        icon={<SyncOutlined spin={reportLoading} />}
-                        onClick={syncWithActualStrength}
+          {unitReport && (
+            <Row gutter={16} align="middle">
+              <Col xs={24} md={8}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <Statistic
+                    title="Quân số trực / Tổng"
+                    value={unitReport.reportedStrength}
+                    suffix={`/ ${unitReport.totalStrength}`}
+                    prefix={<UserOutlined />}
+                  />
+                  {!isAdminView && unitReport.status !== 'APPROVED' && (
+                    <Space direction="vertical" align="end" size={0}>
+                      <Button 
+                        size="small" 
+                        icon={<EditOutlined />} 
+                        onClick={openReportModal}
                         type="link"
-                        style={{ padding: '0 4px', fontSize: 11 }}
-                        disabled={reportLoading}
+                        style={{ padding: '0 4px' }}
+                        disabled={!canEdit}
                       >
-                        Lấy quân số thực tế
+                        Sửa thủ công
                       </Button>
-                    </Tooltip>
-                  </Space>
-                )}
+                      <Tooltip title={`Cập nhật Tổng quân số thành ${soldiers.length} và Định mức trực thành ${Math.ceil(soldiers.length / 2)} (50%)`}>
+                        <Button
+                          size="small"
+                          icon={<SyncOutlined spin={reportLoading} />}
+                          onClick={syncWithActualStrength}
+                          type="link"
+                          style={{ padding: '0 4px', fontSize: 11 }}
+                          disabled={reportLoading}
+                        >
+                          Lấy quân số thực tế
+                        </Button>
+                      </Tooltip>
+                    </Space>
+                  )}
+                </div>
+                <div style={{ fontSize: 12, color: '#888', marginTop: 4 }}>
+                  Quân số thực tế: <Text strong color="blue">{soldiers.length}</Text> người
+                </div>
+              </Col>
+              <Col xs={24} md={16}>
+                <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>% Quân số trực</Text>
+                <Progress
+                  percent={Number(unitReport.dutyPercentage)}
+                  status={Number(unitReport.dutyPercentage) >= 50 ? 'normal' : 'exception'}
+                  strokeColor={unitReport.status === 'APPROVED' ? '#722ed1' : undefined}
+                />
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  Định mức mỗi ngày: {dailyQuota} người
+                </Text>
+                {unitReport.status === 'APPROVED' && <Tag color="purple" style={{ marginLeft: 8 }}>Đã phê duyệt</Tag>}
+              </Col>
+            </Row>
+          )}
+
+          {generalSchedule && generalSchedule.dutyPercentage != null && (
+            <>
+              {unitReport && <Divider style={{ margin: '12px 0' }} />}
+              <div style={{ display: 'flex', gap: '24px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <Space>
+                  <Text type="secondary">Yêu cầu từ ADMIN:</Text>
+                  <Tag color="orange" style={{ fontWeight: 600 }}>{generalSchedule.dutyPercentage}% quân số</Tag>
+                </Space>
+                <Divider type="vertical" />
+                <Space>
+                  <Text type="secondary">Định mức trực hệ thống:</Text>
+                  <Tag color="blue" style={{ fontWeight: 600 }}>{Math.ceil(soldiers.length * (Number(generalSchedule.dutyPercentage) / 100))} / {soldiers.length}</Tag>
+                  <Text type="secondary">quân nhân mỗi ngày</Text>
+                </Space>
               </div>
-              <div style={{ fontSize: 12, color: '#888', marginTop: 4 }}>
-                Quân số thực tế: <Text strong color="blue">{soldiers.length}</Text> người
-              </div>
-            </Col>
-            <Col xs={24} md={16}>
-              <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>% Quân số trực</Text>
-              <Progress
-                percent={Number(unitReport.dutyPercentage)}
-                status={Number(unitReport.dutyPercentage) >= 50 ? 'normal' : 'exception'}
-                strokeColor={unitReport.status === 'APPROVED' ? '#722ed1' : undefined}
-              />
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                Định mức mỗi ngày: {dailyQuota} người
-              </Text>
-              {unitReport.status === 'APPROVED' && <Tag color="purple" style={{ marginLeft: 8 }}>Đã phê duyệt</Tag>}
-            </Col>
-          </Row>
+            </>
+          )}
         </Card>
       )}
 
-      {!unitReport && (
-        <Alert type="warning" showIcon style={{ marginBottom: 16 }}
-          message="Đơn vị cần nộp báo cáo quân số trực trước khi phân công quân nhân." />
-      )}
 
-      {/* Hidden because it is moved to a separate Tab in DutySchedulePage */}
-      {/* 
-      <Card
-        size="small"
-        ... (logic moved above)
-      </Card> 
-      */}
+
+      {/* Nội dung đã được chuyển ra Tab riêng trong DutySchedulePage */}
 
       <Card
         title={
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-            <Space>
-              <FileTextOutlined />
-              <span>Bảng phân công chi tiết</span>
-            </Space>
-
-            <Space>
-              <Button 
-                icon={<ExportOutlined />} 
-                onClick={handleExportExcel}
-                style={{ backgroundColor: '#1d6f42', color: '#fff', borderColor: '#1d6f42' }}
+          <Space>
+            <FileTextOutlined />
+            <span>Lịch trực chỉ huy & Điều hành đơn vị</span>
+          </Space>
+        }
+        extra={
+          <Space>
+            <Button 
+              icon={<SyncOutlined />} 
+              onClick={refresh}
+            >
+              Làm mới
+            </Button>
+            <Button 
+              type="primary"
+              icon={<EditOutlined />} 
+              onClick={handleOpenMatrix}
+              disabled={!canEdit || unitReport?.status === 'APPROVED' || (generalSchedule == null && dailySchedules.length === 0)}
+            >
+              Lập bảng phân công (T/N)
+            </Button>
+            {canEdit && unitReport?.status !== 'APPROVED' && unitReport?.status !== 'SUBMITTED' && (
+              <Popconfirm
+                title="Xác nhận gửi phê duyệt lịch trực này?"
+                description="Sau khi gửi, bạn sẽ không thể chỉnh sửa cho đến khi được duyệt hoặc từ chối."
+                onConfirm={handleForward}
               >
-                Xuất Excel
-              </Button>
-
-              {!isAdminView && unitReport?.status !== 'APPROVED' && (
                 <Button 
                   type="primary" 
-                  icon={<UserAddOutlined />} 
-                  onClick={() => openDailyAssign(periodDays[0])}
+                  color="primary" 
+                  variant="solid" 
+                  icon={<SendOutlined />}
+                  disabled={assignments.length === 0}
                 >
-                  Sửa phân công
+                  Gửi phê duyệt
                 </Button>
-              )}
-              
-              {unitReport && (unitReport.status === 'PENDING' || unitReport.status === 'SUBMITTED') && !isAdminView && (
-                <Popconfirm
-                  title="Chốt và gửi lịch lên cấp trên xét duyệt?"
-                  description="Sau khi gửi, bạn cần cấp trên phê duyệt mới có thể in báo cáo chính thức."
-                  onConfirm={async () => {
-                    try {
-                      await dutyPeriodsApi.updateReport(unitReport.id!, {
-                          unitId: userUnitId,
-                          reportedStrength: unitReport.reportedStrength,
-                          totalStrength: unitReport.totalStrength,
-                          notes: unitReport.notes || '',
-                      });
-                      message.success('Đã chốt và gửi lịch lên cấp trên xét duyệt');
-                      refresh();
-                    } catch (err: any) {
-                      message.error(err?.response?.data?.message || 'Gửi thất bại');
-                    }
-                  }}
-                >
-                  <Button type="primary" icon={<SendOutlined />} color="cyan" variant="solid">
-                    Chốt & Gửi lên ADMIN
-                  </Button>
-                </Popconfirm>
-              )}
-              {unitReport && unitReport.status === 'SUBMITTED' && isAdminView && (
-                <Popconfirm
-                  title="Xác nhận phê duyệt lịch trực này?"
-                  onConfirm={async () => {
-                    try {
-                      await dutyPeriodsApi.approveReport(unitReport.id!);
-                      message.success('Đã phê duyệt lịch trực đơn vị');
-                      refresh();
-                    } catch (err: any) {
-                      message.error(err?.response?.data?.message || 'Phê duyệt thất bại');
-                    }
-                  }}
-                >
-                  <Button type="primary" color="purple" variant="solid" icon={<CheckCircleOutlined />}>
-                    Phê duyệt lịch trực
-                  </Button>
-                </Popconfirm>
-              )}
-              {unitReport?.status === 'APPROVED' && (
-                <Tag color="purple" icon={<CheckCircleOutlined />} style={{ fontSize: 14, padding: '4px 12px' }}>Đã phê duyệt</Tag>
-              )}
-            </Space>
-          </div>
+              </Popconfirm>
+            )}
+            {unitReport?.status === 'SUBMITTED' && (
+              <Tag color="orange" icon={<SyncOutlined spin />}>Đang chờ duyệt</Tag>
+            )}
+            {unitReport?.status === 'APPROVED' && (
+              <Tag color="purple" icon={<CheckCircleOutlined />}>Đã duyệt</Tag>
+            )}
+            <Button 
+              icon={<ExportOutlined />} 
+              onClick={handleExportExcel}
+              style={{ backgroundColor: '#1d6f42', color: '#fff', borderColor: '#1d6f42' }}
+            >
+              Xuất Excel
+            </Button>
+          </Space>
         }
-        style={{ marginTop: 16 }}
       >
         <Table
-          rowKey="id"
+          rowKey="date"
           size="small"
-          pagination={false}
-          dataSource={soldiers}
-          scroll={{ x: 'max-content' }}
+          pagination={{ pageSize: 15 }}
+          dataSource={periodDays.map(d => ({ date: d }))}
+          columns={scheduleColumns}
           bordered
-          columns={[
-            {
-              title: 'Quân nhân',
-              key: 'name',
-              fixed: 'left',
-              width: 180,
-              render: (_: any, rec: Soldier) => (
-                <Space direction="vertical" size={0}>
-                  <Text strong>{rec.fullName}</Text>
-                  {rec.rank && <Text type="secondary" style={{ fontSize: 12 }}>{rec.rank.name}</Text>}
-                </Space>
-              ),
-            },
-            ...periodDays.map(d => {
-              const daily = dailyScheduleMap.get(d);
-              return {
-                title: (
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontWeight: 600 }}>{dayjs(d).format('DD/MM')}</div>
-                    <div style={{ fontSize: 11, fontWeight: 'normal', color: '#888' }}>
-                      {(assignmentsByDate.get(d) || []).length} / {dailyQuota || '?'}
-                    </div>
-                    {daily?.commanderName || daily?.commander?.fullName ? (
-                      <Tooltip title={`Chỉ huy: ${daily.commander?.fullName || daily.commanderName}${daily.notes ? ` - ${daily.notes}` : ''}`}>
-                        <div style={{ fontSize: 10, color: '#faad14', marginTop: 2, cursor: 'help' }}>
-                          <TeamOutlined /> {daily.commander?.fullName || daily.commanderName}
-                        </div>
-                      </Tooltip>
-                    ) : (
-                      !isAdminView && (
-                        <Button 
-                          type="text" 
-                          size="small" 
-                          icon={<TeamOutlined style={{ fontSize: 10, color: '#ccc' }} />} 
-                          style={{ height: 16, padding: 0 }}
-                          onClick={() => openCommanderModal(d)}
-                        />
-                      )
-                    )}
-                    {!isAdminView && (daily?.commanderName || daily?.commander?.fullName) && (
-                      <Button 
-                        type="text" 
-                        size="small" 
-                        icon={<EditOutlined style={{ fontSize: 9 }} />} 
-                        style={{ height: 14, padding: 0 }}
-                        onClick={() => openCommanderModal(d)}
-                      />
-                    )}
-                  </div>
-                ),
-                key: d,
-                align: 'center' as const,
-                width: 80,
-                render: (_: any, rec: Soldier) => {
-                  const isAssigned = assignmentMatrix.get(rec.id)?.get(d);
-                  const isToggling = toggling === `${rec.id}_${d}`;
-                  const canEdit = !isAdminView && unitReport?.status !== 'APPROVED';
-
-                  return (
-                    <div 
-                      style={{ 
-                        cursor: canEdit ? 'pointer' : 'default',
-                        display: 'flex',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        height: '100%',
-                        opacity: isToggling ? 0.5 : 1
-                      }}
-                      onClick={() => handleToggleAssignment(rec.id, d)}
-                    >
-                      {isAssigned ? (
-                        <Tag color="blue" style={{ margin: 0, width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>T</Tag>
-                      ) : (
-                        <Text type="secondary" style={{ width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>N</Text>
-                      )}
-                    </div>
-                  );
-                }
-              };
-            })
-          ]}
         />
       </Card>
 
@@ -848,8 +781,10 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
         width="90%"
         style={{ maxWidth: 1200 }}
         footer={[
-          <Button key="cancel" onClick={() => setAssignModal(false)}>Hủy</Button>,
-          <Button key="save" type="primary" loading={submitting} onClick={handleSaveDraft}>Lưu phân công</Button>,
+          <Button key="cancel" onClick={() => setAssignModal(false)}>Đóng</Button>,
+          canEdit && unitReport?.status !== 'APPROVED' && unitReport?.status !== 'SUBMITTED' && (
+            <Button key="save" type="primary" loading={submitting} onClick={handleSaveDraft}>Lưu lịch nháp</Button>
+          ),
         ]}
       >
         <div style={{ marginBottom: 12 }}>
@@ -1006,35 +941,90 @@ const UserDutyScheduleView: React.FC<Props> = ({ dutyPeriodId, period, userUnitI
 
       <Modal
         open={dailyModal}
-        title={`Phân công trực ngày ${selectedDate ? dayjs(selectedDate).format('DD/MM/YYYY') : ''}`}
+        title={<Space><EyeOutlined /><span>Chi tiết trực ngày {selectedDate ? dayjs(selectedDate).format('DD/MM/YYYY') : ''}</span></Space>}
         onCancel={() => setDailyModal(false)}
         destroyOnClose={true}
+        width={650}
         footer={[
-          <Button key="cancel" onClick={() => setDailyModal(false)}>Hủy</Button>,
-          <Button key="ok" type="primary" loading={submitting} onClick={handleSaveDaily}>Lưu thay đổi</Button>,
+          <Button key="close" onClick={() => setDailyModal(false)}>Đóng</Button>
         ]}
       >
-        <Form form={dailyForm} layout="vertical" style={{ marginTop: 16 }}>
-          <Form.Item 
-            name="soldierIds" 
-            label="Chọn quân nhân trực" 
-            rules={[{ required: true, message: 'Vui lòng chọn ít nhất 1 người' }]}
-            extra={`Định mức ngày: ${dailyQuota} người. Đã chọn: ${Form.useWatch('soldierIds', dailyForm)?.length || 0} người.`}
-          >
-            <Select 
-              mode="multiple" 
-              placeholder="Chọn quân nhân..." 
-              style={{ width: '100%' }}
-              optionFilterProp="label"
-            >
-              {soldiers.map(s => (
-                <Select.Option key={s.id} value={s.id} label={`${s.fullName} (${s.rank?.name || ''})`}>
-                  {s.fullName} <Text type="secondary" style={{ fontSize: 12 }}>({s.rank?.name || ''})</Text>
-                </Select.Option>
-              ))}
-            </Select>
-          </Form.Item>
-        </Form>
+        <div style={{ marginTop: 16 }}>
+          <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text type="secondary">
+              Định mức: <strong>{dailyQuota}</strong> người. 
+              Hiện tại: <Tag color={(assignmentsByDate.get(selectedDate!) || []).length >= dailyQuota ? 'success' : 'warning'}>{(assignmentsByDate.get(selectedDate!) || []).length} người</Tag>
+            </Text>
+          </div>
+
+          <Table
+            dataSource={selectedDate ? (assignmentsByDate.get(selectedDate) || []) : []}
+            rowKey="id"
+            size="small"
+            pagination={false}
+            bordered
+            columns={[
+              { title: 'STT', key: 'stt', width: 60, align: 'center', render: (_: any, __: any, index: number) => index + 1 },
+              { title: 'Họ và tên', dataIndex: ['soldier', 'fullName'], key: 'name', render: (text: string) => <Text strong>{text}</Text> },
+              { title: 'Cấp bậc', dataIndex: ['soldier', 'rank', 'name'], key: 'rank' },
+              {
+                title: 'Hành động',
+                key: 'action',
+                width: 100,
+                align: 'center',
+                render: (_: any, rec: DutyAssignment) => (
+                  canEdit && !isAdminView && unitReport?.status !== 'APPROVED' ? (
+                    <Popconfirm title="Xóa phân công này?" onConfirm={() => handleRemove(rec.id)}>
+                      <Button size="small" type="text" danger icon={<PlusOutlined rotate={45} />}>Xóa</Button>
+                    </Popconfirm>
+                  ) : <Text type="secondary">—</Text>
+                )
+              }
+            ]}
+          />
+
+          {canEdit && !isAdminView && unitReport?.status !== 'APPROVED' && (
+            <div style={{ marginTop: 24, padding: 16, background: '#fafafa', borderRadius: 8, border: '1px solid #f0f0f0' }}>
+              <div style={{ marginBottom: 12, fontWeight: 600 }}>Thêm quân nhân trực ngày này:</div>
+              <Form 
+                layout="inline" 
+                onFinish={async (vals) => {
+                  if (!selectedDate || !vals.soldierId) return;
+                  try {
+                    setSubmitting(true);
+                    await dutyPeriodsApi.createAssignment(dutyPeriodId, {
+                      unitId: userUnitId,
+                      soldierId: vals.soldierId,
+                      date: selectedDate
+                    });
+                    message.success('Đã thêm phân công');
+                    refresh();
+                  } catch (err: any) {
+                    message.error(err?.response?.data?.message || 'Thất bại');
+                  } finally { setSubmitting(false); }
+                }}
+              >
+                <Form.Item name="soldierId" rules={[{ required: true, message: 'Chọn quân nhân' }]} style={{ flex: 1 }}>
+                  <Select 
+                    showSearch 
+                    placeholder="Chọn quân nhân để thêm..." 
+                    optionFilterProp="label"
+                    style={{ width: '100%', minWidth: 250 }}
+                  >
+                    {soldiers.map(s => (
+                      <Select.Option key={s.id} value={s.id} label={`${s.fullName} (${s.rank?.name || ''})`}>
+                        {s.fullName} <Text type="secondary" style={{ fontSize: 12 }}>({s.rank?.name || ''})</Text>
+                      </Select.Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+                <Form.Item>
+                  <Button type="primary" htmlType="submit" loading={submitting} icon={<PlusOutlined />}>Thêm</Button>
+                </Form.Item>
+              </Form>
+            </div>
+          )}
+        </div>
       </Modal>
     </>
   );
